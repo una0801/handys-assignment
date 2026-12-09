@@ -24,3 +24,4 @@ AI 제안을 어떻게 검증하고 고쳤는지 기록, 결정 이유는 관련
 | `.claude/rules/code.md`를 DB 최종 방어 등 일반 원칙 위주로 작성 | 보완 | 공식 가이드상 짧게 쓰는 건 맞으나 이 프로젝트의 실수 지점이 빠짐<br>ORM 재고 수정 금지, 스냅샷 읽기 금지, 락 순서, 응답 코드 규칙 추가 | 사람 검토 (규칙이 일반론뿐이라는 지적) | `.claude/rules/code.md` |
 | 폴더 구조(api, services, repositories)를 레퍼런스 확인 없이 제안 | 보완 | FastAPI 공식 템플릿, fastapi-best-practices, Architecture Patterns with Python 비교<br>도메인이 하나라 파일 종류별 계층 유지, DDD에서 Repository·Unit of Work만 차용 | GitHub 레포 조사 (gh api로 구조·스타 확인) | `.claude/rules/code.md` |
 | ADR 작성 후 `docs/adr/README.md` 목록 미갱신 | 틀림 | 0002 제목이 파일과 다름<br>파일 링크 없음<br>제목 맞추고 링크 추가 | 사람 검토 (README 역할 질문 중 발견) | `docs/adr/README.md` |
+| 테이블 정의는 준비 작업이라 테스트 없이 바로 구현 | 틀림 | 테이블 제약이 최종 방어선이라 먼저 테스트로 고정<br>qa가 제약 테스트 작성 후 구현 | `tests/test_schema.py` | ADR 0003<br>ADR 0004 |
