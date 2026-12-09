@@ -1,0 +1,2 @@
+CREATE DATABASE IF NOT EXISTS pms_test;
+GRANT ALL PRIVILEGES ON pms_test.* TO 'pms'@'%';
