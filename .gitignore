@@ -1,0 +1,14 @@
+# 개인 작업 계획 (레포 제외)
+PLAN.md
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 환경
+.env
+.DS_Store
+.idea/
+.vscode/
