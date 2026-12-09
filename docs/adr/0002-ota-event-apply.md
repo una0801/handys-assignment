@@ -19,6 +19,7 @@
 - B 선택
 - 처리 순서
   1. `INSERT ... ON DUPLICATE KEY UPDATE`로 `(channel, external_id)` 행 확보 (없으면 `pending`)
+     - 이 시점엔 객실·날짜를 모르므로 `pending`일 때만 비워 둠, 3단계 조회 결과로 채운 뒤 커밋
   2. 해당 행 `SELECT ... FOR UPDATE`
   3. OTA 조회 API로 현재 상태 조회
   4. 날짜별 재고 증감을 합산 후 0이 아닌 날짜만 `stay_date` 오름차순으로 갱신

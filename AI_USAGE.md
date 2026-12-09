@@ -25,3 +25,4 @@ AI 제안을 어떻게 검증하고 고쳤는지 기록, 결정 이유는 관련
 | 폴더 구조(api, services, repositories)를 레퍼런스 확인 없이 제안 | 보완 | FastAPI 공식 템플릿, fastapi-best-practices, Architecture Patterns with Python 비교<br>도메인이 하나라 파일 종류별 계층 유지, DDD에서 Repository·Unit of Work만 차용 | GitHub 레포 조사 (gh api로 구조·스타 확인) | `.claude/rules/code.md` |
 | ADR 작성 후 `docs/adr/README.md` 목록 미갱신 | 틀림 | 0002 제목이 파일과 다름<br>파일 링크 없음<br>제목 맞추고 링크 추가 | 사람 검토 (README 역할 질문 중 발견) | `docs/adr/README.md` |
 | 테이블 정의는 준비 작업이라 테스트 없이 바로 구현 | 틀림 | 테이블 제약이 최종 방어선이라 먼저 테스트로 고정<br>qa가 제약 테스트 작성 후 구현 | `tests/test_schema.py` | ADR 0003<br>ADR 0004 |
+| 예약 테이블 정의에서 객실·날짜를 NOT NULL로 제안 | 틀림 | ADR 0002 1단계는 OTA 조회 전에 `pending` 행을 만들어 락을 거는데, 그 시점엔 객실·날짜를 모름<br>`pending`일 때만 NULL 허용하는 CHECK로 변경 | reviewer 검토 (ADR 0002 처리 순서와 스키마 대조)<br>테스트: `pending` 예약은 객실·날짜 없이 저장됨 | ADR 0002 |
