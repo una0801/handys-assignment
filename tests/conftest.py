@@ -1,16 +1,21 @@
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
+from tests.helpers import add_room_type
+
 # compose 안은 환경변수(db:3306), 로컬은 기본값
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL", "mysql+pymysql://pms:pms@127.0.0.1:3307/pms_test"
 )
+# app import 전에 지정, 모듈 엔진이 쓰여도 운영 DB에 닿지 않게
+os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
 
 @pytest.fixture(scope="session")
@@ -48,6 +53,44 @@ def session_factory(engine):
 def session(session_factory):
     with session_factory() as s:
         yield s
+
+
+@pytest.fixture
+def room_type_id(session):
+    return add_room_type(session)
+
+
+@contextmanager
+def _test_client(session_factory, raise_server_exceptions):
+    # API 세션 의존성을 테스트 엔진 세션으로 교체
+    from fastapi.testclient import TestClient
+
+    from app.db import get_session
+    from app.main import app
+
+    def override():
+        with session_factory() as s:
+            yield s
+
+    app.dependency_overrides[get_session] = override
+    try:
+        with TestClient(app, raise_server_exceptions=raise_server_exceptions) as c:
+            yield c
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def client(session_factory):
+    with _test_client(session_factory, raise_server_exceptions=True) as c:
+        yield c
+
+
+@pytest.fixture
+def client_no_raise(session_factory):
+    # 처리되지 않은 예외를 500 응답으로 받기 위함
+    with _test_client(session_factory, raise_server_exceptions=False) as c:
+        yield c
 
 
 @pytest.fixture
