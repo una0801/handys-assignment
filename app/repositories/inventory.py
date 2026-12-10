@@ -1,6 +1,6 @@
 from datetime import date
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.orm import Session
 
@@ -35,3 +35,18 @@ def add_sold(session: Session, room_type_id: int, stay_date: date) -> None:
         room_type_id=room_type_id, stay_date=stay_date, total=0, sold=1
     )
     session.execute(statement.on_duplicate_key_update(sold=Inventory.sold + 1))
+
+
+def find_shortages(session: Session, room_type_id: int, stay_dates: list[date]) -> list[tuple[date, int]]:
+    # 스냅샷이 아닌 최신 값으로 판정, 행은 직전 증가로 이미 잠금 상태
+    rows = session.execute(
+        select(Inventory.stay_date, Inventory.sold - Inventory.total)
+        .where(
+            Inventory.room_type_id == room_type_id,
+            Inventory.stay_date.in_(stay_dates),
+            Inventory.sold > Inventory.total,
+        )
+        .order_by(Inventory.stay_date)
+        .with_for_update()
+    )
+    return [(stay_date, short) for stay_date, short in rows]

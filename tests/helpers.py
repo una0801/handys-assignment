@@ -1,7 +1,15 @@
 """테스트 데이터 준비·검증용 text() SQL 헬퍼, 모델 클래스에 의존하지 않음"""
-from datetime import timedelta
+from datetime import date, timedelta
 
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
+
+from tests.fakes import FakeNotifier
+
+D1 = date(2026, 12, 24)
+D2, D3, D4, D5 = (D1 + timedelta(days=i) for i in range(1, 5))
+CHANNEL = "ota_a"
+RETRYABLE = (1205, 1213)
 
 
 def errno(exc_info):
@@ -98,3 +106,53 @@ def sold_of(fetch_scalar, room_type_id, stay_date):
 
 def status_of(fetch_scalar, reservation_id):
     return fetch_scalar("SELECT status FROM reservations WHERE id = :id", {"id": reservation_id})
+
+
+# OTA 이벤트 서비스 호출용, app 모듈은 함수 안에서 import (구현 전에도 케이스별 실패 이유가 보이게)
+def ota(room_type_id, check_in, check_out, status="confirmed", external_id="X1"):
+    from app.clients.ota import OtaReservation
+
+    return OtaReservation(
+        external_id=external_id, status=status,
+        room_type_id=room_type_id, check_in=check_in, check_out=check_out,
+    )
+
+
+def apply(session_factory, client, event_id, external_id="X1", event_type="created", notifier=None):
+    # 서비스가 트랜잭션을 소유하므로 호출마다 새 세션, notifier는 ADR 0003 인자
+    from app.domain import OtaEvent
+    from app.services.ota_events import apply_ota_event
+
+    with session_factory() as s:
+        return apply_ota_event(
+            s, OtaEvent(CHANNEL, event_id, external_id, event_type), client, notifier or FakeNotifier()
+        )
+
+
+def retry_retryable(results, send):
+    # 1205·1213은 OTA 재전송에 맡기는 결과라 최대 3회 재전송
+    for i, result in enumerate(results):
+        for _ in range(3):
+            if not (isinstance(result, OperationalError) and result.orig.args[0] in RETRYABLE):
+                break
+            try:
+                result = send(i)
+            except OperationalError as exc:
+                result = exc
+        results[i] = result
+    return results
+
+
+def reservation_of(session_factory, external_id="X1"):
+    with session_factory() as s:
+        return s.execute(
+            text(
+                "SELECT id, room_type_id, check_in, check_out, status FROM reservations "
+                "WHERE channel = :ch AND external_id = :ext"
+            ),
+            {"ch": CHANNEL, "ext": external_id},
+        ).mappings().one_or_none()
+
+
+def count(fetch_scalar, table):
+    return fetch_scalar(f"SELECT COUNT(*) FROM `{table}`")

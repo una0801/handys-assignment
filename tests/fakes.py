@@ -10,6 +10,7 @@ from sqlalchemy.exc import OperationalError
 
 INVENTORY_WRITE = re.compile(r"^\s*(UPDATE|INSERT\s+INTO)\s+`?inventory`?\b", re.I)
 CHANNEL_EVENT_INSERT = re.compile(r"^\s*INSERT\s+INTO\s+`?channel_events`?\b", re.I)
+OPS_TASK_INSERT = re.compile(r"^\s*INSERT\s+INTO\s+`?ops_tasks`?\b", re.I)
 
 
 class FakeOtaClient:
@@ -39,6 +40,25 @@ class FakeOtaClient:
         if isinstance(response, Exception):
             raise response
         return response
+
+
+class FakeNotifier:
+    """Notifier Protocol 대역: 호출 기록, 예외 주입, 호출 시점 콜백"""
+
+    def __init__(self, error=None, on_notify=None):
+        self.calls = []
+        self._lock = threading.Lock()
+        self.error = error
+        # 호출 시점 DB 상태 확인용, 인자는 notify_overbooking과 같음
+        self.on_notify = on_notify
+
+    def notify_overbooking(self, reservation_id, shortages):
+        with self._lock:
+            self.calls.append((reservation_id, shortages))
+        if self.on_notify:
+            self.on_notify(reservation_id, shortages)
+        if self.error:
+            raise self.error
 
 
 def _to_date(value):
@@ -93,3 +113,43 @@ def capture_inventory_writes(engine):
         yield written
     finally:
         event.remove(engine, "before_cursor_execute", record)
+
+
+@contextmanager
+def capture_statements(engine):
+    # 실행 문장과 커밋 지점("COMMIT")을 순서대로 기록
+    statements = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    def record_commit(conn):
+        statements.append("COMMIT")
+
+    event.listen(engine, "before_cursor_execute", record)
+    event.listen(engine, "commit", record_commit)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+        event.remove(engine, "commit", record_commit)
+
+
+@contextmanager
+def watch_statements(engine, pattern, on_before=None, on_after=None):
+    # pattern 문장 실행 전후 콜백, 인자는 (스레드 id, 문장의 날짜 목록)
+    def before(conn, cursor, statement, parameters, context, executemany):
+        if on_before and pattern.search(statement):
+            on_before(threading.get_ident(), param_dates(parameters, executemany))
+
+    def after(conn, cursor, statement, parameters, context, executemany):
+        if on_after and pattern.search(statement):
+            on_after(threading.get_ident(), param_dates(parameters, executemany))
+
+    event.listen(engine, "before_cursor_execute", before)
+    event.listen(engine, "after_cursor_execute", after)
+    try:
+        yield
+    finally:
+        event.remove(engine, "before_cursor_execute", before)
+        event.remove(engine, "after_cursor_execute", after)

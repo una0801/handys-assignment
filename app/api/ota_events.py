@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.clients.notifier import Notifier, get_notifier
 from app.clients.ota import OtaClient, OtaLookupError, get_ota_client
 from app.db import get_session
 from app.domain import OtaEvent
@@ -28,13 +29,14 @@ def post_ota_event(
     body: OtaEventBody,
     session: Session = Depends(get_session),
     ota_client: OtaClient = Depends(get_ota_client),
+    notifier: Notifier = Depends(get_notifier),
 ) -> dict:
     if channel == APP_CHANNEL:
         # 자체 앱 예약은 OTA 경로로 받지 않음
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid channel")
     event = OtaEvent(channel, body.event_id, body.external_id, body.event_type)
     try:
-        outcome = apply_ota_event(session, event, ota_client)
+        outcome = apply_ota_event(session, event, ota_client, notifier)
     except OtaLookupError:
         # OTA 재전송에 맡김 (ADR 0002)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "ota lookup failed")

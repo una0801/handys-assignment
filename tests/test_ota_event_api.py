@@ -3,7 +3,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from tests.fakes import CHANNEL_EVENT_INSERT, INVENTORY_WRITE, FakeOtaClient, inject_db_error
+from tests.fakes import CHANNEL_EVENT_INSERT, INVENTORY_WRITE, FakeNotifier, FakeOtaClient, inject_db_error
 from tests.helpers import add_inventory, add_reservation, sold_of
 
 D1 = date(2026, 12, 24)
@@ -26,12 +26,17 @@ def outcome():
     return ApplyOutcome
 
 
-def post_event(client, fake, event_id="E1", event_type="created", external_id="X1", channel=CHANNEL):
+def post_event(client, fake, event_id="E1", event_type="created", external_id="X1", channel=CHANNEL, notifier=None):
     # 가짜 OTA 클라이언트 주입, client 픽스처 종료 시 override 정리
     from app.clients.ota import get_ota_client
     from app.main import app
 
     app.dependency_overrides[get_ota_client] = lambda: fake
+    if notifier is not None:
+        # ADR 0003: notifier는 get_notifier 의존성, 지정 안 하면 기본 notifier
+        from app.clients.notifier import get_notifier
+
+        app.dependency_overrides[get_notifier] = lambda: notifier
     return client.post(
         f"/ota/{channel}/events",
         json={"event_id": event_id, "external_id": external_id, "event_type": event_type},
@@ -212,3 +217,18 @@ def test_같은_이벤트를_순차로_재전송하면_200이고_변화_없음(c
     assert sold_of(fetch_scalar, room_type_id, D1) == 1
     assert fetch_scalar("SELECT COUNT(*) FROM channel_events") == 1
     assert len(fake.calls) == 1
+
+
+def test_notifier가_실패해도_200이고_운영_작업_유지(client, session, room_type_id, fake, fetch_scalar):
+    # ADR 0003 확인 방법 "notifier 실패 → 응답 200, ops_tasks 유지"
+    add_inventory(session, room_type_id, D1, total=1, sold=1)
+    fake.set("X1", ota(room_type_id))
+    notifier = FakeNotifier(error=RuntimeError("slack down"))
+
+    response = post_event(client, fake, notifier=notifier)
+
+    assert response.status_code == 200
+    assert len(notifier.calls) == 1
+    assert fetch_scalar("SELECT status FROM reservations WHERE external_id = 'X1'") == "overbooked"
+    assert fetch_scalar("SELECT COUNT(*) FROM ops_tasks WHERE type = 'overbooking' AND status = 'open'") == 1
+    assert sold_of(fetch_scalar, room_type_id, D1) == 2

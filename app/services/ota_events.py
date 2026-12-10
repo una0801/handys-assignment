@@ -1,7 +1,11 @@
+import logging
+from dataclasses import dataclass
+from datetime import date
 from enum import Enum
 
 from sqlalchemy.orm import Session
 
+from app.clients.notifier import Notifier
 from app.clients.ota import OtaClient, OtaLookupError, OtaReservation
 from app.domain import OtaEvent, stay_date_deltas, stay_dates
 from app.models import HOLDING_STATUSES, OpsTaskType, Reservation, ReservationStatus
@@ -9,6 +13,8 @@ from app.repositories import channel_events as channel_event_repo
 from app.repositories import inventory as inventory_repo
 from app.repositories import ops_tasks as ops_task_repo
 from app.repositories import reservations as reservation_repo
+
+logger = logging.getLogger(__name__)
 
 
 class ApplyOutcome(str, Enum):
@@ -25,6 +31,12 @@ _OTA_STATUS_MAP = {
 }
 
 
+@dataclass(frozen=True)
+class _Overbooking:
+    reservation_id: int
+    shortages: list[dict]
+
+
 class _DuplicateEvent(Exception):
     pass
 
@@ -33,15 +45,30 @@ class _NothingToApply(Exception):
     pass
 
 
-def apply_ota_event(session: Session, event: OtaEvent, ota_client: OtaClient) -> ApplyOutcome:
+def apply_ota_event(
+    session: Session, event: OtaEvent, ota_client: OtaClient, notifier: Notifier
+) -> ApplyOutcome:
     # OtaLookupError, OperationalError는 롤백 후 그대로 던짐 (재전송 유도)
     try:
-        return _apply_in_transaction(session, event, ota_client)
+        outcome, overbooking = _apply_in_transaction(session, event, ota_client)
     except _DuplicateEvent:
         return ApplyOutcome.DUPLICATE
+    if overbooking is not None:
+        _notify_overbooking(notifier, overbooking)
+    return outcome
 
 
-def _apply_in_transaction(session: Session, event: OtaEvent, ota_client: OtaClient) -> ApplyOutcome:
+def _notify_overbooking(notifier: Notifier, overbooking: _Overbooking) -> None:
+    # 커밋 후 호출, 기록은 ops_tasks에 있어 실패해도 응답 영향 없음 (ADR 0003)
+    try:
+        notifier.notify_overbooking(overbooking.reservation_id, overbooking.shortages)
+    except Exception:
+        logger.warning("overbooking notify failed: %s", overbooking.reservation_id, exc_info=True)
+
+
+def _apply_in_transaction(
+    session: Session, event: OtaEvent, ota_client: OtaClient
+) -> tuple[ApplyOutcome, _Overbooking | None]:
     try:
         with session.begin():
             _record_event(session, event)
@@ -49,19 +76,22 @@ def _apply_in_transaction(session: Session, event: OtaEvent, ota_client: OtaClie
             # 예약 행 락 안에서 조회해 조회 순서와 커밋 순서를 맞춤 (ADR 0002)
             found = ota_client.fetch_reservation(event.channel, event.external_id)
             if found is None:
-                return _handle_not_found(session, reservation, event)
+                return _handle_not_found(session, reservation, event), None
             pms_status = _to_pms_status(found)
             if _room_type_changed(reservation, found, pms_status):
                 # 객실 타입 변경은 자동 반영 안 함, 운영자 확인
                 _add_reconcile_task(session, reservation, event, "room_type_changed")
-                return ApplyOutcome.RECONCILE_MISMATCH
-            _sync_with_ota(session, reservation, found, pms_status)
-            return ApplyOutcome.APPLIED
+                return ApplyOutcome.RECONCILE_MISMATCH, None
+            was_overbooked = reservation.status == ReservationStatus.OVERBOOKED.value
+            increased = _sync_with_ota(session, reservation, found, pms_status)
+            overbooking = _flag_overbooking(session, reservation, event, increased)
+            # 이번 트랜잭션에서 overbooked로 바뀐 경우만 알림, 재전송 중복 알림 방지
+            return ApplyOutcome.APPLIED, None if was_overbooked else overbooking
     except _NothingToApply:
         # OTA·PMS 모두 예약 없음: 롤백 후 수신 기록만 별도 트랜잭션 (ADR 0004)
         with session.begin():
             _record_event(session, event)
-        return ApplyOutcome.OTA_NOT_FOUND
+        return ApplyOutcome.OTA_NOT_FOUND, None
 
 
 def _record_event(session: Session, event: OtaEvent) -> None:
@@ -113,7 +143,7 @@ def _handle_not_found(session: Session, reservation: Reservation, event: OtaEven
 
 def _sync_with_ota(
     session: Session, reservation: Reservation, found: OtaReservation, pms_status: str
-) -> None:
+) -> list[date]:
     released = (
         stay_dates(reservation.check_in, reservation.check_out)
         if reservation.status in HOLDING_STATUSES
@@ -129,9 +159,38 @@ def _sync_with_ota(
     reservation.room_type_id = found.room_type_id
     reservation.check_in = found.check_in
     reservation.check_out = found.check_out
-    reservation.status = pms_status
+    # overbooked → confirmed는 운영자 처리라 OTA confirmed여도 유지 (ADR 0003)
+    keep_overbooked = (
+        reservation.status == ReservationStatus.OVERBOOKED.value
+        and pms_status == ReservationStatus.CONFIRMED.value
+    )
+    reservation.status = ReservationStatus.OVERBOOKED.value if keep_overbooked else pms_status
+    increased = []
     for stay_date, delta in stay_date_deltas(released, reserved):
         if delta > 0:
             inventory_repo.add_sold(session, found.room_type_id, stay_date)
+            increased.append(stay_date)
         else:
             inventory_repo.release_room(session, released_room_type_id, stay_date)
+    return increased
+
+
+def _flag_overbooking(
+    session: Session, reservation: Reservation, event: OtaEvent, increased: list[date]
+) -> _Overbooking | None:
+    # 이번에 sold가 늘어난 날짜만 판정 (ADR 0003)
+    if not increased:
+        return None
+    shortages = [
+        {"stay_date": stay_date.isoformat(), "short": short}
+        for stay_date, short in inventory_repo.find_shortages(session, reservation.room_type_id, increased)
+    ]
+    if not shortages:
+        return None
+    reservation.status = ReservationStatus.OVERBOOKED.value
+    # ops_tasks INSERT를 마지막 SQL로 두려고 예약 UPDATE를 먼저 반영
+    session.flush()
+    ops_task_repo.add_open_task_once(
+        session, reservation.id, OpsTaskType.OVERBOOKING, {"event_id": event.event_id, "shortages": shortages}
+    )
+    return _Overbooking(reservation.id, shortages)

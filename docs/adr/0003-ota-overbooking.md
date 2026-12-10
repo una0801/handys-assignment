@@ -24,20 +24,33 @@
   - 자체 앱 예약은 `WHERE sold < total` 조건부 UPDATE로 계속 차단
   - OTA 예약은 조건 없이 `sold + 1`
 - 오버부킹 판정
-  - OTA 예약 반영 후 같은 트랜잭션에서 숙박일 중 `sold > total`인 날짜가 있으면 오버부킹
-  - 예약 상태 `overbooked`
-  - `ops_tasks`에 부족한 날짜와 부족 수 기록
+  - OTA 예약 반영 후 같은 트랜잭션에서 판정
+  - 판정 대상은 이번 반영으로 `sold`가 늘어난 날짜만
+    - 숙박일 전체를 보면 다른 예약 때문에 이미 초과된 날짜까지 다시 판정함
+  - 대상 날짜 중 `sold > total`이 있으면 예약 상태 `overbooked`
+  - `ops_tasks.detail`에 부족한 날짜와 부족 수(`sold - total`) 기록
+    - 날짜 수가 정해져 있지 않아 컬럼 대신 JSON
+  - 이미 열린 오버부킹 작업이 있으면 새로 만들지 않고 `detail`도 그대로 둠
+- 상태 유지
+  - `overbooked` 예약은 OTA가 `confirmed`를 보내도 `overbooked` 유지
+  - 날짜 변경으로 초과가 사라져도 유지 (재고는 OTA 값대로 이동)
+  - `confirmed` → `overbooked`만 시스템이 바꾸고, 반대 방향은 운영자 처리
 - 저장 위치
   - 예약, 재고 증가, `ops_tasks`를 MySQL 한 트랜잭션으로 커밋
 - 알림
   - 커밋 후 notifier 호출 (과제에서는 로그, 운영에서는 Slack)
+  - 이번 트랜잭션에서 상태가 `overbooked`로 바뀐 경우에만 호출
+    - 재전송에서 중복 알림 없음
+  - notifier는 OTA 조회 client처럼 서비스 함수 인자로 받음
   - 알림 실패는 로그만 남기고 응답에 영향 없음 (기록은 `ops_tasks`에 있음)
   - 예상한 업무 상황이라 에러 추적(Sentry 등) 대상 아님
 - 취소
   - 예약 행은 삭제하지 않고 상태만 `cancelled`로 변경, `sold - 1`
   - 오버부킹 예약 취소는 CS가 OTA에서 시작, OTA 취소 webhook을 ADR 0002 흐름으로 반영
   - PMS 단독 취소는 OTA 예약과 결제가 남으므로 하지 않음
+  - 오버부킹 예약이 취소돼도 열린 작업은 자동으로 닫지 않음 (작업 종료는 운영자)
 - 화면·API의 남은 방은 `max(0, total - sold)`
+  - 이번 범위에는 재고 조회 API가 없어 적용할 곳 없음
 
 ## 결과
 - 가정
@@ -61,3 +74,12 @@
     - 오버부킹 커밋 후 notifier 1회 호출
     - 롤백 시 notifier 호출 없음
     - notifier 실패 → 응답 200, `ops_tasks` 유지
+  - 판정 대상
+    - 반영 후 `sold == total` → `confirmed`
+    - 체크아웃 날만 초과 → `confirmed`
+    - 날짜를 늘렸는데 원래 날짜만 초과 → `confirmed` 유지
+  - 상태 유지
+    - `overbooked` 예약에 OTA `confirmed` 재수신 → `overbooked`, 작업 1건
+    - 다른 예약 취소로 초과가 사라짐 → `overbooked` 유지
+  - 동시성
+    - 마지막 1실에 OTA 2건 동시 → `overbooked` 1건, 작업 1건, 알림 1회

@@ -3,8 +3,6 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
-from datetime import date, timedelta
-
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.exc import OperationalError
@@ -17,19 +15,26 @@ from tests.fakes import (
     inject_db_error,
 )
 from tests.helpers import (
+    CHANNEL,
+    D1,
+    D2,
+    D3,
+    D4,
+    D5,
     add_app_reservation,
     add_inventory,
     add_inventory_range,
     add_ops_task,
     add_reservation,
     add_room_type,
+    apply,
+    count,
+    ota,
+    reservation_of,
+    retry_retryable,
     sold_of,
 )
 
-D1 = date(2026, 12, 24)
-D2, D3, D4, D5 = (D1 + timedelta(days=i) for i in range(1, 5))
-CHANNEL = "ota_a"
-RETRYABLE = (1205, 1213)
 RESERVATION_LOCK = re.compile(r"\bFROM\s+`?reservations`?\b.*\bFOR\s+UPDATE\b", re.I | re.S)
 
 
@@ -40,43 +45,10 @@ def outcome():
     return ApplyOutcome
 
 
-def ota(room_type_id, check_in, check_out, status="confirmed", external_id="X1"):
-    from app.clients.ota import OtaReservation
-
-    return OtaReservation(
-        external_id=external_id, status=status,
-        room_type_id=room_type_id, check_in=check_in, check_out=check_out,
-    )
-
-
 def lookup_error():
     from app.clients.ota import OtaLookupError
 
     return OtaLookupError("timeout")
-
-
-def apply(session_factory, client, event_id, external_id="X1", event_type="created"):
-    # 서비스가 트랜잭션을 소유하므로 호출마다 새 세션
-    from app.domain import OtaEvent
-    from app.services.ota_events import apply_ota_event
-
-    with session_factory() as s:
-        return apply_ota_event(s, OtaEvent(CHANNEL, event_id, external_id, event_type), client)
-
-
-def reservation_of(session_factory, external_id="X1"):
-    with session_factory() as s:
-        return s.execute(
-            text(
-                "SELECT id, room_type_id, check_in, check_out, status FROM reservations "
-                "WHERE channel = :ch AND external_id = :ext"
-            ),
-            {"ch": CHANNEL, "ext": external_id},
-        ).mappings().one_or_none()
-
-
-def count(fetch_scalar, table):
-    return fetch_scalar(f"SELECT COUNT(*) FROM `{table}`")
 
 
 def covering(fetch_scalar, room_type_id, stay_date):
@@ -237,18 +209,25 @@ def test_OTA가_PMS_취소_예약을_확정으로_돌려주면_confirmed로_바�
     assert sold_of(fetch_scalar, room_type_id, D1) == 1
 
 
-def test_재고_행이_없는_날짜의_OTA_예약은_저장하고_total_0_행에_sold_증가(session, session_factory, room_type_id, fake, fetch_scalar):
-    # 승인된 결정: 재고 행 없으면 total 0 행 생성 (오버부킹 판정은 ADR 0003 설계에서 확인)
+def test_재고_행이_없는_날짜의_OTA_예약은_total_0_행을_만들고_overbooked(session, session_factory, room_type_id, fake, fetch_scalar):
+    # 승인된 결정: 재고 행 없으면 total 0 행 생성, ADR 0003 판정으로 overbooked
     fake.set("X1", ota(room_type_id, D1, D2))
 
     apply(session_factory, fake, "E1")
 
-    assert reservation_of(session_factory).status == "confirmed"
+    row = reservation_of(session_factory)
+    assert row.status == "overbooked"
     assert sold_of(fetch_scalar, room_type_id, D1) == 1
     assert fetch_scalar(
         "SELECT total FROM inventory WHERE room_type_id = :rt AND stay_date = :d",
         {"rt": room_type_id, "d": D1},
     ) == 0
+    assert fetch_scalar(
+        "SELECT COUNT(*) FROM ops_tasks WHERE type = 'overbooking' AND status = 'open' "
+        "AND reservation_id = :id",
+        {"id": row.id},
+    ) == 1
+    assert count(fetch_scalar, "ops_tasks") == 1
 
 
 # 순서
@@ -529,16 +508,7 @@ def test_서로_다른_예약_webhook_50건이_동시에_와도_재전송_포함
     def send(i):
         return apply(session_factory, fake, f"E{i}", external_id=f"X{i}")
 
-    results = run_concurrently(50, send)
-    for i, result in enumerate(results):
-        for _ in range(3):
-            if not (isinstance(result, OperationalError) and result.orig.args[0] in RETRYABLE):
-                break
-            try:
-                result = send(i)
-            except OperationalError as exc:
-                result = exc
-        results[i] = result
+    results = retry_retryable(run_concurrently(50, send), send)
 
     assert unexpected(results, outcome().APPLIED) == []
     assert fetch_scalar("SELECT COUNT(*) FROM reservations WHERE status = 'confirmed'") == 50
