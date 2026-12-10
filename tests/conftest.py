@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
@@ -28,6 +28,8 @@ def engine():
 
     # 동시 요청 50건이 풀 대기로 직렬화되지 않게
     eng = create_engine(TEST_DATABASE_URL, pool_size=60, max_overflow=0, pool_pre_ping=True)
+    # 메타데이터 잠금 무한 대기 방지 (기본 31536000초)
+    event.listen(eng, "connect", lambda dbapi_conn, _: dbapi_conn.cursor().execute("SET SESSION lock_wait_timeout = 10"))
     Base.metadata.drop_all(eng)
     Base.metadata.create_all(eng)
     yield eng

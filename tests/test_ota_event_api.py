@@ -149,11 +149,17 @@ def test_OTA_상태가_confirmed_cancelled가_아니면_503이고_남는_행_없
         {"event_type": "m" * 33},
         {"channel": "c" * 33},
         {"channel": "app"},
+        {"channel": "APP"},
+        {"channel": "Àpp"},
+        {"channel": "ａｐｐ"},
     ],
-    ids=["event_id_65", "external_id_65", "event_type_33", "channel_33", "channel_app"],
+    ids=[
+        "event_id_65", "external_id_65", "event_type_33", "channel_33",
+        "channel_app", "channel_APP", "channel_accent_app", "channel_fullwidth_app",
+    ],
 )
-def test_요청_값이_길이_제한을_넘거나_channel이_app이면_422(client, session, room_type_id, fake, fetch_scalar, overrides):
-    # 경계값 관점: 컬럼 길이 초과, 자체 앱 channel 사칭
+def test_요청_값이_길이_제한을_넘거나_channel이_app이거나_허용_문자_밖이면_422(client, session, room_type_id, fake, fetch_scalar, overrides):
+    # 경계값 관점: 컬럼 길이 초과, 자체 앱 channel 사칭 (대문자·악센트·전각 포함)
     fake.set(overrides.get("external_id", "X1"), ota(room_type_id))
 
     response = post_event(client, fake, **overrides)

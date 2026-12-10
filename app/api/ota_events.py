@@ -24,7 +24,7 @@ class OtaEventBody(BaseModel):
 
 @router.post("/{channel}/events")
 def post_ota_event(
-    channel: Annotated[str, Path(max_length=_COLUMN.channel.type.length)],
+    channel: Annotated[str, Path(max_length=_COLUMN.channel.type.length, pattern=r"^[a-z0-9_]+$")],
     body: OtaEventBody,
     session: Session = Depends(get_session),
     ota_client: OtaClient = Depends(get_ota_client),

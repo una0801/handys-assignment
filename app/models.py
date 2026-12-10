@@ -4,6 +4,7 @@ from enum import Enum
 from sqlalchemy import (
     JSON,
     CheckConstraint,
+    Computed,
     Date,
     DateTime,
     ForeignKey,
@@ -110,6 +111,8 @@ class OpsTask(Base):
     __table_args__ = (
         check_values_in("type", OpsTaskType),
         check_values_in("status", OpsTaskStatus),
+        # 처리 중 작업은 예약·종류당 1건, 끝난 작업은 NULL이라 여러 건
+        UniqueConstraint("type", "open_reservation_id", name="uq_ops_tasks_open"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
@@ -117,6 +120,9 @@ class OpsTask(Base):
     reservation_id: Mapped[int] = mapped_column(ForeignKey("reservations.id"))
     detail: Mapped[dict] = mapped_column(JSON)
     status: Mapped[str] = mapped_column(String(20))
+    open_reservation_id: Mapped[int | None] = mapped_column(
+        Computed(f"IF(status = '{OpsTaskStatus.OPEN.value}', reservation_id, NULL)", persisted=False)
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=text("CURRENT_TIMESTAMP")
     )

@@ -15,6 +15,7 @@ paths:
 - 재고는 ORM 객체 수정(`inv.sold += 1`) 금지, 조건부 UPDATE 후 영향 행 수로 판정
 - 일반 SELECT 결과로 재고 판단 금지 (스냅샷 읽기), 조건부 UPDATE 또는 `FOR UPDATE` 사용
 - 락 순서: `channel_events` → 예약 행 → 재고 행
+- 운영자 할 일(`ops_tasks`) INSERT는 트랜잭션의 마지막 SQL (ADR 0002)
 - 여러 날짜 재고 갱신은 날짜별 증감 합산 후 `stay_date` 오름차순
 - OTA 조회는 예약 행 락 안, 재고 행 락 전에 호출, timeout 필수
 - 숙박 구간은 `[check_in, check_out)`, 체크아웃 날은 숙박일 아님

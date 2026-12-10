@@ -1,11 +1,12 @@
 """OTA 이벤트 반영 서비스: ADR 0002 재조회, ADR 0004 중복 차단·트랜잭션"""
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import date, timedelta
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.exc import OperationalError
 
 from app.services.booking import ReservationRequest, create_reservation
@@ -19,6 +20,7 @@ from tests.helpers import (
     add_app_reservation,
     add_inventory,
     add_inventory_range,
+    add_ops_task,
     add_reservation,
     add_room_type,
     sold_of,
@@ -28,6 +30,7 @@ D1 = date(2026, 12, 24)
 D2, D3, D4, D5 = (D1 + timedelta(days=i) for i in range(1, 5))
 CHANNEL = "ota_a"
 RETRYABLE = (1205, 1213)
+RESERVATION_LOCK = re.compile(r"\bFROM\s+`?reservations`?\b.*\bFOR\s+UPDATE\b", re.I | re.S)
 
 
 # app 모듈은 테스트 안에서 import, 구현 전에도 케이스별 실패 이유가 보이게
@@ -352,6 +355,23 @@ def test_대사_작업이_열려_있으면_불일치를_다시_받아도_대사_
     assert count(fetch_scalar, "ops_tasks") == 1
     assert count(fetch_scalar, "channel_events") == 2
     assert sold_of(fetch_scalar, room_type_id, D1) == 1
+
+
+def test_끝난_대사_작업만_있으면_불일치_이벤트에_새_open_작업_생성(session, session_factory, room_type_id, fake, fetch_scalar):
+    # 승인된 결정: 중복 판단은 open 건만, done 작업은 여러 건 허용
+    add_inventory(session, room_type_id, D1, total=1, sold=1)
+    reservation_id = add_reservation(session, room_type_id, external_id="X1", check_in=D1, check_out=D2)
+    add_ops_task(session, reservation_id, type_="reconcile_mismatch", status="done")
+    fake.set("X1", None)
+
+    assert apply(session_factory, fake, "E2", event_type="modified") == outcome().RECONCILE_MISMATCH
+
+    assert fetch_scalar(
+        "SELECT COUNT(*) FROM ops_tasks WHERE type = 'reconcile_mismatch' "
+        "AND status = 'open' AND reservation_id = :id",
+        {"id": reservation_id},
+    ) == 1
+    assert count(fetch_scalar, "ops_tasks") == 2
 
 
 def test_OTA에_없고_PMS_예약이_cancelled면_이벤트만_기록하고_대사_작업_없음(session, session_factory, room_type_id, fake, fetch_scalar):
@@ -715,3 +735,114 @@ def test_기존_OTA_예약_조회_중에도_관계없는_예약은_기다리지_
     assert results[2] == outcome().APPLIED
     assert sold_of(fetch_scalar, other_room_type_id, D3) == 2
     assert sold_of(fetch_scalar, room_type_id, D1) == 1
+
+
+def test_서로_다른_예약_대사_작업이_동시에_생겨도_데드락_없이_전부_생성(engine, session, session_factory, room_type_id, fake, run_concurrently, fetch_scalar):
+    # 리뷰 지적: 없는 ops_tasks 행 FOR UPDATE gap 잠금 + INSERT 엇갈림이면 1213
+    n = 5
+    add_inventory(session, room_type_id, D1, total=10, sold=n)
+    for i in range(n):
+        add_reservation(session, room_type_id, external_id=f"X{i}", check_in=D1, check_out=D2)
+    # fake 미설정 외부 ID는 전부 404
+    insert_barrier = threading.Barrier(n, timeout=5)
+
+    def hold_before_insert(conn, cursor, statement, params, context, executemany):
+        # 모든 스레드가 존재 확인을 마친 뒤 INSERT하도록 엇갈림 확정
+        if re.match(r"\s*INSERT INTO ops_tasks", statement):
+            try:
+                insert_barrier.wait()
+            except threading.BrokenBarrierError:
+                pass
+
+    event.listen(engine, "before_cursor_execute", hold_before_insert)
+    try:
+        results = run_concurrently(n, lambda i: apply(session_factory, fake, f"E{i}", f"X{i}", "modified"))
+    finally:
+        event.remove(engine, "before_cursor_execute", hold_before_insert)
+
+    assert unexpected(results, outcome().RECONCILE_MISMATCH) == []
+    assert fetch_scalar(
+        "SELECT COUNT(*) FROM ops_tasks WHERE type = 'reconcile_mismatch' AND status = 'open'"
+    ) == n
+    assert count(fetch_scalar, "channel_events") == n
+    assert sold_of(fetch_scalar, room_type_id, D1) == n
+
+
+def apply_held_before_reservation_lock(engine, session_factory, fake, event_id, while_held):
+    # 이벤트 기록·잠금 없는 존재 확인 후 예약 행 FOR UPDATE 직전에 멈춘 동안 while_held 실행
+    paused, release = threading.Event(), threading.Event()
+    held_thread = []
+
+    def hold_before_lock(conn, cursor, statement, params, context, executemany):
+        # 멈출 스레드만, 1회 대기
+        if held_thread and threading.get_ident() == held_thread[0] and not paused.is_set():
+            if RESERVATION_LOCK.search(statement):
+                paused.set()
+                release.wait(10)
+
+    def apply_held():
+        held_thread.append(threading.get_ident())
+        return apply(session_factory, fake, event_id, event_type="modified")
+
+    event.listen(engine, "before_cursor_execute", hold_before_lock)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            held = pool.submit(apply_held)
+            try:
+                assert paused.wait(10)
+                during = while_held()
+            finally:
+                release.set()
+            return during, held.exception(timeout=60) or held.result()
+    finally:
+        event.remove(engine, "before_cursor_execute", hold_before_lock)
+
+
+def reconcile_tasks(fetch_scalar, reservation_id, status="open"):
+    return fetch_scalar(
+        "SELECT COUNT(*) FROM ops_tasks WHERE type = 'reconcile_mismatch' "
+        "AND status = :st AND reservation_id = :id",
+        {"st": status, "id": reservation_id},
+    )
+
+
+def test_같은_예약_읽기_시점이_엇갈려도_대사_작업은_1건(engine, session, session_factory, room_type_id, fake, fetch_scalar):
+    # 승인된 결정: 잠금 없는 존재 확인에서 스냅샷 고정, 앞선 커밋이 안 보여도 UNIQUE로 1건
+    add_inventory(session, room_type_id, D1, total=1, sold=1)
+    reservation_id = add_reservation(session, room_type_id, external_id="X1", check_in=D1, check_out=D2)
+    # fake 미설정 외부 ID는 404
+
+    first, second = apply_held_before_reservation_lock(
+        engine, session_factory, fake, "E1",
+        lambda: apply(session_factory, fake, "E2", event_type="modified"),
+    )
+
+    assert [first, second] == [outcome().RECONCILE_MISMATCH, outcome().RECONCILE_MISMATCH]
+    assert reconcile_tasks(fetch_scalar, reservation_id) == 1
+    assert count(fetch_scalar, "channel_events") == 2
+
+
+def test_예약_행_잠금_대기_중_운영자가_대사_작업을_끝내면_새_대사_작업_생성(engine, session, session_factory, room_type_id, fake, fetch_scalar):
+    # 리뷰 지적: 사전 SELECT는 스냅샷이라 done 커밋이 안 보여 새 open 작업 누락
+    add_inventory(session, room_type_id, D1, total=1, sold=1)
+    reservation_id = add_reservation(session, room_type_id, external_id="X1", check_in=D1, check_out=D2)
+    add_ops_task(session, reservation_id, type_="reconcile_mismatch", status="open")
+    # fake 미설정 외부 ID는 404
+
+    def close_task():
+        # 운영자 처리: 별도 세션에서 open → done 커밋
+        with session_factory() as s:
+            s.execute(
+                text(
+                    "UPDATE ops_tasks SET status = 'done' WHERE type = 'reconcile_mismatch' "
+                    "AND status = 'open' AND reservation_id = :id"
+                ),
+                {"id": reservation_id},
+            )
+            s.commit()
+
+    _, result = apply_held_before_reservation_lock(engine, session_factory, fake, "E1", close_task)
+
+    assert result == outcome().RECONCILE_MISMATCH
+    assert reconcile_tasks(fetch_scalar, reservation_id) == 1
+    assert reconcile_tasks(fetch_scalar, reservation_id, status="done") == 1

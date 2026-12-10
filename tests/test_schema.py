@@ -213,6 +213,30 @@ def test_이벤트_유형은_임의_문자열도_저장됨(session, fetch_scalar
     assert fetch_scalar("SELECT event_type FROM channel_events") == "any.future_type"
 
 
+# ops_tasks
+
+def test_같은_예약과_종류의_open_작업_2건은_거부(session, room_type_id):
+    # 승인된 결정: UNIQUE(type, open_reservation_id), 잠금 없는 확인이 놓친 중복의 최종 방어선
+    reservation_id = add_reservation(session, room_type_id)
+    add_ops_task(session, reservation_id, type_="reconcile_mismatch", status="open")
+
+    with pytest.raises(DBAPIError) as exc:
+        add_ops_task(session, reservation_id, type_="reconcile_mismatch", status="open")
+
+    assert errno(exc) == DUP_ENTRY
+
+
+def test_같은_예약에_done_작업_여러_건과_open_작업_1건은_저장됨(session, room_type_id, fetch_scalar):
+    # 승인된 결정: open_reservation_id는 done이면 NULL, UNIQUE 대상 아님
+    reservation_id = add_reservation(session, room_type_id)
+    add_ops_task(session, reservation_id, type_="reconcile_mismatch", status="done")
+    add_ops_task(session, reservation_id, type_="reconcile_mismatch", status="done")
+    add_ops_task(session, reservation_id, type_="reconcile_mismatch", status="open")
+
+    assert fetch_scalar("SELECT COUNT(*) FROM ops_tasks WHERE status = 'done'") == 2
+    assert fetch_scalar("SELECT COUNT(*) FROM ops_tasks WHERE status = 'open'") == 1
+
+
 # channel 값
 
 def test_목록에_없던_채널의_예약과_이벤트도_저장됨(session, room_type_id, fetch_scalar):
