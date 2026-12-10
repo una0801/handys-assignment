@@ -23,6 +23,10 @@ class ReservationStatus(str, Enum):
     CANCELLED = "cancelled"
 
 
+# 재고를 차지하고 있는 상태
+HOLDING_STATUSES = (ReservationStatus.CONFIRMED.value, ReservationStatus.OVERBOOKED.value)
+
+
 class OpsTaskType(str, Enum):
     OVERBOOKING = "overbooking"
     RECONCILE_MISMATCH = "reconcile_mismatch"

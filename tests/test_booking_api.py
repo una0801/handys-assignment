@@ -1,12 +1,9 @@
 """자체 앱 예약·취소 API: 응답 코드와 요청 검증 (재고·상태 검증은 서비스 테스트)"""
-from contextlib import contextmanager
 from datetime import date, timedelta
 
-import pymysql
 import pytest
-from sqlalchemy import event
-from sqlalchemy.exc import OperationalError
 
+from tests.fakes import inject_db_error
 from tests.helpers import (
     add_app_reservation,
     add_inventory,
@@ -21,19 +18,6 @@ D2 = D1 + timedelta(days=1)
 
 def reservation_body(room_type_id, check_in=D1, check_out=D2):
     return {"room_type_id": room_type_id, "check_in": check_in.isoformat(), "check_out": check_out.isoformat()}
-
-
-@contextmanager
-def db_error(engine, code):
-    # 서비스의 DB 호출이 해당 errno로 실패하게 만듦
-    def raise_error(conn, cursor, statement, parameters, context, executemany):
-        raise OperationalError(statement, parameters, pymysql.err.OperationalError(code, "injected"))
-
-    event.listen(engine, "before_cursor_execute", raise_error)
-    try:
-        yield
-    finally:
-        event.remove(engine, "before_cursor_execute", raise_error)
 
 
 def test_OTA_예약은_자체_앱_취소_API로_취소되지_않음(client, session, room_type_id, fetch_scalar):
@@ -110,7 +94,7 @@ def test_락_대기_초과나_데드락이면_503(client, engine, session, room_
     # ADR 0004: 1205·1213은 5xx로 재전송 유도
     add_inventory(session, room_type_id, D1, total=1)
 
-    with db_error(engine, code):
+    with inject_db_error(engine, code, times=None):
         response = client.post("/reservations", json=reservation_body(room_type_id))
 
     assert response.status_code == 503
@@ -120,7 +104,7 @@ def test_1205와_1213_외_DB_오류는_503이_아니라_500(client_no_raise, eng
     # code.md: 503은 재전송 유도 대상만, 그 외 오류는 500
     add_inventory(session, room_type_id, D1, total=1)
 
-    with db_error(engine, 3819):
+    with inject_db_error(engine, 3819, times=None):
         response = client_no_raise.post("/reservations", json=reservation_body(room_type_id))
 
     assert response.status_code == 500

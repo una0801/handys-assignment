@@ -36,12 +36,16 @@ def engine():
 
 @pytest.fixture(autouse=True)
 def clean_tables(engine):
-    # 시작 전 삭제, 실패한 테스트 데이터는 남겨 확인 가능
+    # 시작 전 TRUNCATE (DELETE 잔여 인덱스 행의 gap 잠금 방지), 실패 데이터는 남겨 확인 가능
     from app.models import Base
 
-    with engine.begin() as conn:
-        for table in reversed(Base.metadata.sorted_tables):
-            conn.execute(text(f"DELETE FROM `{table.name}`"))
+    with engine.connect() as conn:
+        conn.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
+        try:
+            for table in Base.metadata.sorted_tables:
+                conn.execute(text(f"TRUNCATE TABLE `{table.name}`"))
+        finally:
+            conn.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
 
 
 @pytest.fixture

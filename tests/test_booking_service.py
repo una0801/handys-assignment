@@ -1,9 +1,7 @@
 """자체 앱 예약·취소 서비스: ADR 0001 조건부 UPDATE, ADR 0003 취소 규칙"""
-from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import date, timedelta
 
 import pytest
-from sqlalchemy import text
 
 from app.services.booking import (
     ReservationRequest,
@@ -15,7 +13,6 @@ from tests.helpers import (
     add_app_reservation,
     add_inventory,
     add_inventory_range,
-    add_reservation,
     add_room_type,
     sold_of,
     status_of,
@@ -186,36 +183,3 @@ def test_재고_행이_없는_날짜가_있으면_매진과_같이_실패(sessio
         assert sold_of(fetch_scalar, room_type_id, d) == 0
     assert fetch_scalar("SELECT COUNT(*) FROM reservations") == 0
 
-
-def test_OTA_흐름과_자체_앱_예약이_겹쳐도_데드락_없이_처리(engine, session, session_factory, room_type_id, fetch_scalar):
-    # 락 순서 예약 행 → 재고 행 확인, ADR 0002 구현 시 OTA 부분은 OTA 서비스 호출로 교체 예정
-    add_inventory(session, room_type_id, D1, total=5, sold=1)
-    add_app_reservation(session, room_type_id, D1, D2)
-    add_reservation(session, room_type_id, channel="ota_a", external_id="X1", check_in=D1, check_out=D2)
-
-    with ThreadPoolExecutor(max_workers=1) as pool, engine.connect() as ota:
-        ota.execute(text(
-            "INSERT INTO reservations (channel, external_id, status) "
-            "VALUES ('ota_a', 'X1', 'pending') ON DUPLICATE KEY UPDATE id = id"
-        ))
-        ota.execute(text(
-            "SELECT id FROM reservations WHERE channel = 'ota_a' AND external_id = 'X1' FOR UPDATE"
-        ))
-        app_booking = pool.submit(book, session_factory, room_type_id, D1, D2)
-        ota_error = None
-        try:
-            # 자체 앱이 락을 잡거나 대기에 들어갈 시간 확보 (PROCESS 권한 없어 락 대기 조회 불가)
-            wait([app_booking], timeout=1)
-            ota.execute(
-                text("UPDATE inventory SET sold = sold + 1 WHERE room_type_id = :rt AND stay_date = :d"),
-                {"rt": room_type_id, "d": D1},
-            )
-            ota.commit()
-        except Exception as exc:
-            ota_error = exc
-            ota.rollback()
-        app_result = app_booking.exception(timeout=60) or app_booking.result()
-
-    assert ota_error is None
-    assert isinstance(app_result, int)
-    assert sold_of(fetch_scalar, room_type_id, D1) == 3

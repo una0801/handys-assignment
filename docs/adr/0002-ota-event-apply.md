@@ -18,18 +18,38 @@
 ## 결정
 - B 선택
 - 처리 순서
-  1. `INSERT ... ON DUPLICATE KEY UPDATE`로 `(channel, external_id)` 행 확보 (없으면 `pending`)
+  1. `(channel, external_id)` 행 존재 확인 (잠금 없는 SELECT)
+  2. 행 잠금
+     - 있으면 `SELECT ... FOR UPDATE`
+     - 없으면 `INSERT ... ON DUPLICATE KEY UPDATE`로 `pending` 행 확보 후 `SELECT ... FOR UPDATE`
      - 이 시점엔 객실·날짜를 모르므로 `pending`일 때만 비워 둠, 3단계 조회 결과로 채운 뒤 커밋
-  2. 해당 행 `SELECT ... FOR UPDATE`
   3. OTA 조회 API로 현재 상태 조회
   4. 날짜별 재고 증감을 합산 후 0이 아닌 날짜만 `stay_date` 오름차순으로 갱신
   5. 커밋
 - 락을 잡은 뒤 조회하므로 조회 순서와 커밋 순서가 같아짐
+- 예약 행 잠금 방식
+  - 목적: 같은 예약의 webhook이 동시에 와도 순서대로 처리
+  - 행 존재 여부에 따라 잠그는 방식을 나눔
+  - 어느 경우든 같은 예약의 webhook은 순서대로 처리
+
+  | 피한 방식 | 문제 |
+  |---|---|
+  | 행이 있을 때 `ON DUPLICATE KEY UPDATE`부터 | 조회 동안 관계없는 예약 INSERT 전부 대기 (실측) |
+  | 행이 없을 때 `SELECT ... FOR UPDATE`부터 | 신규 예약 webhook 동시 수신 시 데드락 (테스트로 확인) |
+
+  - 존재 확인 결과가 늦어 없다고 나와도 `ON DUPLICATE KEY UPDATE`가 중복을 처리
 - 실패 처리
   - 조회 timeout, 데드락(1213): 5xx 응답, OTA 재전송에 맡김
   - OTA 조회 결과 예약 없음, PMS에 예약 없음: 롤백, `channel_events`에 기록, 200
   - OTA 조회 결과 예약 없음, PMS에 확정 예약 있음: 변경 없음, `ops_tasks`(`reconcile_mismatch`) 생성, 200
     - 일시 장애로 받은 404에 재고를 풀면 오버부킹으로 이어지므로 자동 취소 안 함
+  - OTA 상태가 confirmed, cancelled 외의 값: 조회 실패로 보고 5xx
+    - 그대로 반영하면 재고 차감 없이 재고를 잡은 상태가 됨
+  - 재고를 잡은 예약의 객실 타입이 OTA와 다름: 변경 없음, `ops_tasks`(`reconcile_mismatch`) 생성, 200
+    - 객실 타입 변경 반영은 범위 밖
+    - 이후 취소가 오면 우리 DB의 기존 객실 기준으로 재고 복구
+    - 취소된 예약이면 풀 재고가 없으므로 OTA 기준으로 반영
+  - `ops_tasks` 상세에 event_id와 사유(`ota_not_found`, `room_type_changed`) 기록
 - 같은 판단 기준(본문을 믿을 수 있나, 순서를 무엇으로 판단하나)으로 결제 webhook을 비교
   - 결제 webhook은 본문 검증 수단이 없어 재조회
   - 결제 상태는 앞으로만 가서 상태 가드로 순서 처리
@@ -59,5 +79,8 @@
     - 조회 timeout → 5xx, `pending` 행 없음
     - 데드락 → 5xx, 재전송 후 반영
     - OTA에 예약 없음 → PMS 예약 여부별 처리
+    - 기존 예약 OTA 조회 중 관계없는 예약 → 대기 없음
+    - OTA 상태가 confirmed, cancelled 외 → 5xx, 변화 없음
+    - 재고를 잡은 예약의 객실 타입 변경 → 대사 작업, 재고 유지
   - 경계값
     - 체크아웃 날 같은 날 체크인은 겹치지 않음

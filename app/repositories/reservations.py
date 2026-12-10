@@ -1,4 +1,5 @@
 from sqlalchemy import insert, select
+from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.orm import Session
 
 from app.domain import ReservationRequest
@@ -24,6 +25,32 @@ def lock_reservation(session: Session, reservation_id: int) -> Reservation | Non
     return session.execute(
         select(Reservation)
         .where(Reservation.id == reservation_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+
+
+def insert_pending_reservation(session: Session, channel: str, external_id: str) -> None:
+    # 행 없을 때만 호출, 동시 신규 요청 대비 ODKU (ADR 0002 2단계)
+    statement = mysql_insert(Reservation).values(
+        channel=channel, external_id=external_id, status=ReservationStatus.PENDING.value
+    )
+    session.execute(statement.on_duplicate_key_update(id=Reservation.id))
+
+
+def _ota_key(channel: str, external_id: str) -> tuple:
+    return (Reservation.channel == channel, Reservation.external_id == external_id)
+
+
+def ota_reservation_exists(session: Session, channel: str, external_id: str) -> bool:
+    # 잠금 없는 확인, 없는 키에 FOR UPDATE 시 gap 락 데드락 회피 (ADR 0002)
+    return session.execute(select(Reservation.id).where(*_ota_key(channel, external_id))).first() is not None
+
+
+def lock_ota_reservation(session: Session, channel: str, external_id: str) -> Reservation | None:
+    return session.execute(
+        select(Reservation)
+        .where(*_ota_key(channel, external_id))
         .with_for_update()
         .execution_options(populate_existing=True)
     ).scalar_one_or_none()

@@ -2,8 +2,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import OperationalError
 
-LOCK_WAIT_TIMEOUT = 1205
-DEADLOCK = 1213
+from app.db_errors import DEADLOCK, LOCK_WAIT_TIMEOUT
 
 
 def handle_operational_error(request: Request, exc: OperationalError) -> JSONResponse:
