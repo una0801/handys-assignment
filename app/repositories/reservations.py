@@ -1,3 +1,5 @@
+from datetime import date
+
 from sqlalchemy import insert, select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.orm import Session
@@ -54,3 +56,20 @@ def lock_ota_reservation(session: Session, channel: str, external_id: str) -> Re
         .with_for_update()
         .execution_options(populate_existing=True)
     ).scalar_one_or_none()
+
+
+def list_ota_reservations_since(session: Session, channel: str, since: date) -> list:
+    # 대사 비교용 한 번에 조회, pending은 객실·날짜 없어 제외 (ADR 0005)
+    return session.execute(
+        select(
+            Reservation.external_id,
+            Reservation.status,
+            Reservation.room_type_id,
+            Reservation.check_in,
+            Reservation.check_out,
+        ).where(
+            Reservation.channel == channel,
+            Reservation.status != ReservationStatus.PENDING.value,
+            Reservation.check_out > since,
+        )
+    ).all()

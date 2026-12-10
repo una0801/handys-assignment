@@ -8,3 +8,4 @@
 | [0002](0002-ota-event-apply.md) | OTA 이벤트 반영 방식: 재조회 | 결정 |
 | [0003](0003-ota-overbooking.md) | OTA 오버부킹 재고 표현 | 결정 |
 | [0004](0004-event-dedup-transaction.md) | 이벤트 중복 차단과 트랜잭션 경계 | 결정 |
+| [0005](0005-reconciliation.md) | 대사: 불일치 탐지 후 재조회 반영 | 결정 |

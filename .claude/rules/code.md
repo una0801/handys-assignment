@@ -22,7 +22,7 @@ paths:
 
 ## 트랜잭션
 - sync (`def` + `Session`), async 사용 안 함 (ADR 0004)
-- 트랜잭션은 서비스 함수의 `with session.begin():` 한 곳, 그 외 `commit()` 금지
+- 트랜잭션 경계는 서비스 함수의 `with session.begin():`에서만, `commit()` 금지
 - 중복 판정은 1062만, `IntegrityError` 전체를 잡지 않음
 - 알림 등 외부 부수효과는 커밋 후
 

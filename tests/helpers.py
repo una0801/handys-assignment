@@ -129,6 +129,14 @@ def apply(session_factory, client, event_id, external_id="X1", event_type="creat
         )
 
 
+def reconcile(session_factory, client, since, notifier=None):
+    # 대사 서비스 호출용, 건별 트랜잭션은 서비스가 소유 (ADR 0005)
+    from app.services.reconciliation import reconcile_channel
+
+    with session_factory() as s:
+        return reconcile_channel(s, CHANNEL, since, client, notifier or FakeNotifier())
+
+
 def retry_retryable(results, send):
     # 1205·1213은 OTA 재전송에 맡기는 결과라 최대 3회 재전송
     for i, result in enumerate(results):

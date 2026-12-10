@@ -22,6 +22,22 @@ class FakeOtaClient:
         self.calls = []
         # 조회 지연 흉내, 인자는 호출 순번 (0부터)
         self.on_fetch = None
+        # 목록 응답은 건별 조회와 따로 둠 (목록이 오래된 상황 재현)
+        self._list_response = []
+        self.list_calls = []
+
+    def set_list(self, response):
+        # 응답: OtaReservation 목록 또는 예외 인스턴스
+        with self._lock:
+            self._list_response = response
+
+    def list_reservations(self, channel, since):
+        with self._lock:
+            self.list_calls.append((channel, since))
+            response = self._list_response
+        if isinstance(response, Exception):
+            raise response
+        return list(response)
 
     def set(self, external_id, *responses):
         # 응답: OtaReservation, None(404), 예외 인스턴스

@@ -21,6 +21,10 @@ class OtaClient(Protocol):
         """None이면 OTA에 예약 없음 (404), timeout 등은 OtaLookupError"""
         ...
 
+    def list_reservations(self, channel: str, since: date) -> list[OtaReservation]:
+        """check_out > since인 예약 목록, 실패는 OtaLookupError"""
+        ...
+
 
 def get_ota_client() -> OtaClient:
     # 실제 OTA HTTP 연동은 과제 범위 밖, 테스트에서 가짜로 교체
