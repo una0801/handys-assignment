@@ -1,7 +1,7 @@
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from app.models import Base
+from app.models import Base, OpsTask, Reservation
 
 
 def truncate_all(session: Session) -> None:
@@ -12,3 +12,23 @@ def truncate_all(session: Session) -> None:
             session.execute(text(f"TRUNCATE TABLE `{table.name}`"))
     finally:
         session.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
+
+
+def list_reservations(session: Session) -> list:
+    return session.execute(
+        select(
+            Reservation.id,
+            Reservation.channel,
+            Reservation.external_id,
+            Reservation.status,
+            Reservation.room_type_id,
+            Reservation.check_in,
+            Reservation.check_out,
+        ).order_by(Reservation.id)
+    ).all()
+
+
+def list_ops_tasks(session: Session) -> list:
+    return session.execute(
+        select(OpsTask.reservation_id, OpsTask.type, OpsTask.status).order_by(OpsTask.id)
+    ).all()

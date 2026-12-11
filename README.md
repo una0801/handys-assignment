@@ -59,7 +59,6 @@
 ### 후속 작업
 - 재고 변경을 OTA로 즉시 전송 (outbox), 오버부킹 발생 자체를 줄임
 - 대사 정기 실행, OTA 목록 페이지네이션
-- 데모에 OTA 중복·순서 뒤바뀜 시나리오 추가 (데모용 모의 OTA 필요)
 - 오버부킹 알림 기준을 상태 전이에서 작업 생성으로 변경 (ADR 0003)
 - OTA 조회 결과의 객실 타입이 우리 DB에 없으면 대사 전체가 멈춤: 조회 결과 검증에 객실 타입 확인 추가
 
@@ -168,7 +167,7 @@ stateDiagram-v2
 - `app/api/`: 요청 검증, 응답 코드
 - `app/services/`: 트랜잭션 경계, 처리 순서
 - `app/repositories/`: SQL
-- `app/clients/`: OTA 조회, 알림 (테스트에서 가짜로 교체)
+- `app/clients/`: OTA 조회, 알림 (테스트에서 가짜로 교체), 데모 모드에서는 모의 OTA
 
 ## 실행 방법
 - 필요: Docker, Docker Compose
@@ -190,17 +189,29 @@ docker compose down
 
 ### 데모
 - `http://localhost:8001/demo`
-- 객실 수와 동시 요청 수를 넣고 실행
+- 자체 앱 동시 예약: 객실 수와 동시 요청 수를 넣고 실행
   - 재고 초기화 후 `POST /reservations`를 동시에 보내고 재고를 조회
   - 201 건수 == `sold` <= `total`이면 PASS
+- OTA 시나리오: 객실 1실, 버튼 하나에 시나리오 하나
+  - 서버 안의 모의 OTA에 예약을 넣고 실제 webhook·대사 API를 호출
+
+  | 시나리오 | PASS 조건 |
+  |---|---|
+  | 중복 webhook 20건 | 반영 1, 중복 19<br>예약 1건 confirmed, sold 1 |
+  | 취소 먼저 도착 | 최종 cancelled, sold 0 |
+  | OTA 선판매 | overbooked, sold 2 / total 1<br>운영자 할 일 1건 |
+  | webhook 누락 후 대사 | OTA에만 있는 예약 반영, sold 1 |
+
 - 한계
   - 브라우저는 호스트당 동시 연결이 약 6개라 실제 동시 요청 수는 입력값보다 적음
   - 50건 동시 정확성은 pytest 동시성 테스트로 확인
   - 초기화는 개발 DB(`pms`)를 비움, TRUNCATE는 자동 커밋이라 초기화 중 실패하면 빈 테이블로 남음
+  - `DEMO_ENABLED=1`이면 실제 OTA 경로(`/ota/...`)도 모의 OTA를 씀, 운영에서 켜면 안 됨
+  - 모의 OTA는 프로세스 메모리, app 재시작 시 비워짐
 - `DEMO_ENABLED=1`일 때만 열림 (compose `app` 서비스에만 설정)
 
 ## 검증
-- 테스트 227건 통과 (parametrize 포함)
+- 테스트 248건 통과 (parametrize 포함)
 - 동시성 테스트는 실제 MySQL에 스레드로 동시 요청
 
 | 대상 | 대표 테스트 |

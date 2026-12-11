@@ -2,16 +2,16 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>동시 예약 데모</title>
+<title>재고 정합성 데모</title>
 <style>
   body { font-family: sans-serif; max-width: 480px; margin: 40px auto; }
   label { display: block; margin: 8px 0; }
-  #verdict { font-size: 24px; font-weight: bold; }
+  #verdict, #otaVerdict { font-size: 24px; font-weight: bold; }
   .note { font-size: 13px; color: #666; }
 </style>
 </head>
 <body>
-<h1>동시 예약 데모</h1>
+<h1>재고 정합성 데모</h1>
 <label>객실 수 <input id="rooms" type="number" min="1" value="1"></label>
 <label>동시 요청 수 <input id="requests" type="number" min="1" value="50"></label>
 <label>숙박일 <input id="stayDate" type="date"></label>
@@ -19,6 +19,15 @@
 <button id="run">실행</button>
 <pre id="result"></pre>
 <div id="verdict"></div>
+<h2>OTA 시나리오</h2>
+<p class="note">객실 1실, 위 숙박일 사용</p>
+<p class="note">브라우저 동시 연결 제한은 위와 같음, 20건 동시 webhook은 pytest로 검증</p>
+<button class="ota" data-scenario="duplicate">중복 webhook</button>
+<button class="ota" data-scenario="cancelFirst">취소 먼저 도착</button>
+<button class="ota" data-scenario="otaOversell">OTA 선판매</button>
+<button class="ota" data-scenario="missingWebhook">webhook 누락</button>
+<pre id="otaResult"></pre>
+<div id="otaVerdict"></div>
 <script>
 const $ = (id) => document.getElementById(id);
 const pad = (n) => String(n).padStart(2, "0");
@@ -31,15 +40,20 @@ function nextDay(isoDate) {
 
 $("stayDate").value = nextDay(localDate(new Date()));
 
-async function postJson(url, body) {
-  return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+function sendJson(method, url, body) {
+  return fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 }
+
+const postJson = (url, body) => sendJson("POST", url, body);
+
+// 어떤 실행이든 페이지의 모든 버튼을 함께 잠금
+const setButtonsDisabled = (disabled) => document.querySelectorAll("button").forEach((b) => (b.disabled = disabled));
 
 $("run").onclick = async () => {
   const rooms = Number($("rooms").value);
   const requests = Number($("requests").value);
   const stayDate = $("stayDate").value;
-  $("run").disabled = true;
+  setButtonsDisabled(true);
   $("result").textContent = "실행 중...";
   $("verdict").textContent = "";
 
@@ -71,9 +85,104 @@ $("run").onclick = async () => {
   } catch (e) {
     $("result").textContent = `오류: ${e.message}`;
   } finally {
-    $("run").disabled = false;
+    setButtonsDisabled(false);
   }
 };
+
+const CHANNEL = "ota_a";
+
+async function okJson(res, label) {
+  if (!res.ok) throw new Error(`${label} 실패: ${res.status}`);
+  return res.json();
+}
+
+const putOta = (ctx, externalId, status) =>
+  sendJson("PUT", `/demo/ota/${CHANNEL}/reservations/${externalId}`, { ...ctx.stay, status })
+    .then((r) => okJson(r, "모의 OTA 저장"));
+const webhook = (eventId, externalId, eventType) =>
+  postJson(`/ota/${CHANNEL}/events`, { event_id: eventId, external_id: externalId, event_type: eventType })
+    .then((r) => okJson(r, "webhook"));
+
+const byExternalId = (snap, externalId) => snap.reservations.find((r) => r.external_id === externalId);
+
+// run은 시나리오 실행, check는 snapshot·재고로 [표시 문자열, PASS 여부] 반환
+const scenarios = {
+  duplicate: {
+    run: (ctx) => putOta(ctx, "X1", "confirmed")
+      .then(() => Promise.all(Array.from({ length: 20 }, () => webhook("E1", "X1", "created")))),
+    check(results, snap, inv) {
+      const applied = results.filter((r) => r.result === "applied").length;
+      const duplicate = results.filter((r) => r.result === "duplicate").length;
+      const rows = snap.reservations.filter((r) => r.external_id === "X1");
+      const pass = applied === 1 && duplicate === 19 && rows.length === 1 && rows[0].status === "confirmed" && inv.sold === 1;
+      return [`applied: ${applied}\nduplicate: ${duplicate}\nX1 예약 행: ${rows.length}`, pass];
+    },
+  },
+  cancelFirst: {
+    async run(ctx) {
+      await putOta(ctx, "X2", "cancelled");
+      await webhook("E2", "X2", "cancelled");
+      await webhook("E1", "X2", "created");
+    },
+    check(_, snap, inv) {
+      const status = byExternalId(snap, "X2")?.status;
+      return [`X2: ${status}`, status === "cancelled" && inv.sold === 0];
+    },
+  },
+  otaOversell: {
+    async run(ctx) {
+      await postJson("/reservations", ctx.stay).then((r) => okJson(r, "자체 앱 예약"));
+      await putOta(ctx, "X3", "confirmed");
+      await webhook("E1", "X3", "created");
+    },
+    check(_, snap, inv) {
+      const x3 = byExternalId(snap, "X3");
+      const tasks = snap.ops_tasks.filter((t) => t.reservation_id === x3?.id && t.type === "overbooking");
+      const pass = x3?.status === "overbooked" && tasks.length === 1 && inv.sold === 2 && inv.total === 1;
+      return [`X3: ${x3?.status}\nops_tasks: ${tasks.length}`, pass];
+    },
+  },
+  missingWebhook: {
+    run: (ctx) => putOta(ctx, "X4", "confirmed")
+      .then(() => postJson(`/ota/${CHANNEL}/reconcile?since=${ctx.stayDate}`))
+      .then((r) => okJson(r, "대사")),
+    check({ items }, snap, inv) {
+      const lines = items.map((i) => `${i.external_id} ${i.kind} ${i.result}`).join("\n");
+      const pass = items.length === 1 && items[0].kind === "ota_only" && byExternalId(snap, "X4")?.status === "confirmed" && inv.sold === 1;
+      return [`대사: ${lines}`, pass];
+    },
+  },
+};
+
+document.querySelectorAll(".ota").forEach((button) => {
+  button.onclick = async () => {
+    const scenario = scenarios[button.dataset.scenario];
+    const stayDate = $("stayDate").value;
+    setButtonsDisabled(true);
+    $("otaResult").textContent = "실행 중...";
+    $("otaVerdict").textContent = "";
+
+    try {
+      const reset = await postJson("/demo/reset", { total_rooms: 1, stay_date: stayDate }).then((r) => okJson(r, "reset"));
+      const stay = { room_type_id: reset.room_type_id, check_in: stayDate, check_out: nextDay(stayDate) };
+      const outcome = await scenario.run({ stay, stayDate });
+
+      const [inv] = await fetch(`/room-types/${reset.room_type_id}/inventory?from=${stayDate}&to=${stayDate}`)
+        .then((r) => okJson(r, "재고 조회"));
+      if (!inv) throw new Error("재고 조회 결과 없음");
+      const snap = await fetch("/demo/snapshot").then((r) => okJson(r, "snapshot"));
+      const [text, pass] = scenario.check(outcome, snap, inv);
+
+      $("otaResult").textContent = `${text}\nsold/total: ${inv.sold}/${inv.total}`;
+      $("otaVerdict").textContent = pass ? "PASS" : "FAIL";
+      $("otaVerdict").style.color = pass ? "green" : "red";
+    } catch (e) {
+      $("otaResult").textContent = `오류: ${e.message}`;
+    } finally {
+      setButtonsDisabled(false);
+    }
+  };
+});
 </script>
 </body>
 </html>

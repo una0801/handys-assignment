@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Protocol
 
+from app.settings import is_demo_enabled
+
 
 @dataclass(frozen=True)
 class OtaReservation:
@@ -27,5 +29,10 @@ class OtaClient(Protocol):
 
 
 def get_ota_client() -> OtaClient:
+    if is_demo_enabled():
+        # 데모 모드만 모의 OTA, 순환 import 피하려 지역 import
+        from app.clients.demo_ota import demo_ota_client
+
+        return demo_ota_client
     # 실제 OTA HTTP 연동은 과제 범위 밖, 테스트에서 가짜로 교체
     raise NotImplementedError("OTA client is not configured")
