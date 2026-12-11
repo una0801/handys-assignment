@@ -375,6 +375,19 @@ def test_한_건_OTA_조회_실패는_그_건만_failed이고_나머지는_반�
     assert sold_of(fetch_scalar, room_type_id, D3) == 1
 
 
+def test_재조회_날짜가_잘못된_건은_그_건만_failed이고_대사는_계속되어_나머지는_반영(session, session_factory, room_type_id, fake, fetch_scalar):
+    # 승인된 결정: 잘못된 OTA 날짜는 조회 실패와 같은 처리, X1이 앞 순서라 중단되면 X2 미반영
+    two_ota_only(session, room_type_id, fake)
+    fake.set("X1", ota(room_type_id, D2, D1, external_id="X1"))
+
+    items = reconcile(session_factory, fake, SINCE)
+
+    assert summary(items) == [("X1", "ota_only", set(), "failed"), ("X2", "ota_only", set(), "applied")]
+    assert x1_left(fetch_scalar) == (0, 0)
+    assert sold_of(fetch_scalar, room_type_id, D1) == 0
+    assert sold_of(fetch_scalar, room_type_id, D3) == 1
+
+
 @pytest.mark.parametrize("code", RETRYABLE)
 def test_한_건_데드락은_그_건만_롤백되어_failed이고_나머지는_반영(engine, session, session_factory, room_type_id, fake, fetch_scalar, code):
     # ADR 0005 확인 방법 "한 건 데드락 → 그 건만 failed, 나머지 반영", 락 대기 초과(1205) 포함

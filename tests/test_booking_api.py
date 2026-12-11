@@ -52,14 +52,24 @@ def test_매진이면_예약_생성_409(client, session, room_type_id):
     assert response.status_code == 409
 
 
-def test_체크아웃이_체크인보다_늦지_않으면_422(client, session, room_type_id, fetch_scalar):
-    # 요청 검증
+@pytest.mark.parametrize("check_in, check_out", [(D1, D1), (D2, D1)], ids=["same_day", "reversed"])
+def test_체크아웃이_체크인보다_늦지_않으면_422(client, session, room_type_id, fetch_scalar, check_in, check_out):
+    # 요청 검증, 경계값 같은 날과 역순
     add_inventory(session, room_type_id, D1, total=1)
 
-    response = client.post("/reservations", json=reservation_body(room_type_id, D1, D1))
+    response = client.post("/reservations", json=reservation_body(room_type_id, check_in, check_out))
 
     assert response.status_code == 422
     assert sold_of(fetch_scalar, room_type_id, D1) == 0
+
+
+def test_없는_객실_타입으로_예약하면_404이고_예약_행_없음(client_no_raise, room_type_id, fetch_scalar):
+    # 승인된 결정: 재고 조회 API와 같은 404와 문구
+    response = client_no_raise.post("/reservations", json=reservation_body(room_type_id + 999_999))
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "room type not found"
+    assert fetch_scalar("SELECT COUNT(*) FROM reservations") == 0
 
 
 def test_예약_취소_성공_시_200(client, session, room_type_id):

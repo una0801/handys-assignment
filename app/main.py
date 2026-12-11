@@ -4,11 +4,12 @@ from fastapi import FastAPI
 from sqlalchemy.exc import OperationalError
 
 from app.api.demo import router as demo_router
-from app.api.errors import handle_operational_error
+from app.api.errors import handle_operational_error, handle_room_type_not_found
 from app.api.inventory import router as inventory_router
 from app.api.ota_events import router as ota_events_router
 from app.api.reservations import router as reservations_router
 from app.db import engine
+from app.domain import RoomTypeNotFoundError
 from app.models import Base
 
 
@@ -25,6 +26,7 @@ app.include_router(ota_events_router)
 app.include_router(inventory_router)
 app.include_router(demo_router)
 app.add_exception_handler(OperationalError, handle_operational_error)
+app.add_exception_handler(RoomTypeNotFoundError, handle_room_type_not_found)
 
 
 @app.get("/health")

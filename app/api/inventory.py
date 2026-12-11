@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.db import get_session
-from app.services.inventory import RoomTypeNotFoundError, get_inventory
+from app.services.inventory import get_inventory
 
 router = APIRouter(prefix="/room-types")
 
@@ -20,8 +20,5 @@ def get_room_type_inventory(
 ) -> list[dict]:
     if date_from > date_to:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "from must not be after to")
-    try:
-        rows = get_inventory(session, room_type_id, date_from, date_to)
-    except RoomTypeNotFoundError:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "room type not found")
+    rows = get_inventory(session, room_type_id, date_from, date_to)
     return [{"stay_date": r.stay_date, "total": r.total, "sold": r.sold} for r in rows]

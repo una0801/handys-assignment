@@ -2,12 +2,9 @@ from datetime import date
 
 from sqlalchemy.orm import Session
 
+from app.domain import RoomTypeNotFoundError
 from app.repositories import inventory as inventory_repo
 from app.repositories import room_types as room_type_repo
-
-
-class RoomTypeNotFoundError(Exception):
-    pass
 
 
 def get_inventory(session: Session, room_type_id: int, date_from: date, date_to: date) -> list:

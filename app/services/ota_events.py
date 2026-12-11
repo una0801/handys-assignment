@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.clients.notifier import Notifier
 from app.clients.ota import OtaClient, OtaLookupError, OtaReservation
-from app.domain import OtaEvent, stay_date_deltas, stay_dates
+from app.domain import OtaEvent, is_valid_stay, stay_date_deltas, stay_dates
 from app.models import HOLDING_STATUSES, OpsTaskType, Reservation, ReservationStatus
 from app.repositories import channel_events as channel_event_repo
 from app.repositories import inventory as inventory_repo
@@ -78,6 +78,7 @@ def _apply_in_transaction(
             if found is None:
                 return _handle_not_found(session, reservation, event), None
             pms_status = _to_pms_status(found)
+            _check_stay(found)
             if _room_type_changed(reservation, found, pms_status):
                 # 객실 타입 변경은 자동 반영 안 함, 운영자 확인
                 _add_reconcile_task(session, reservation, event, "room_type_changed")
@@ -111,6 +112,12 @@ def _to_pms_status(found: OtaReservation) -> str:
     if pms_status is None:
         raise OtaLookupError(f"unknown ota status: {found.status}")
     return pms_status
+
+
+def _check_stay(found: OtaReservation) -> None:
+    # DB CHECK 위반(3819) 전에 조회 실패로 처리해 재전송에 맡김
+    if not is_valid_stay(found.check_in, found.check_out):
+        raise OtaLookupError(f"invalid ota stay: {found.check_in} ~ {found.check_out}")
 
 
 def _room_type_changed(reservation: Reservation, found: OtaReservation, pms_status: str) -> bool:

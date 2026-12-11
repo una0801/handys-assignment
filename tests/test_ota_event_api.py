@@ -146,6 +146,30 @@ def test_OTA_상태가_confirmed_cancelled가_아니면_503이고_남는_행_없
     assert sold_of(fetch_scalar, room_type_id, D1) == 0
 
 
+@pytest.mark.parametrize("ota_status", ["confirmed", "cancelled"])
+@pytest.mark.parametrize("check_in, check_out", [(D1, D1), (D2, D1)], ids=["same_day", "reversed"])
+@pytest.mark.parametrize("pms_exists", [False, True], ids=["new_row", "existing_row"])
+def test_OTA가_체크아웃이_체크인보다_늦지_않은_예약을_주면_503이고_변화_없음(client_no_raise, session, room_type_id, fake, fetch_scalar, check_in, check_out, pms_exists, ota_status):
+    # 승인된 결정: 잘못된 OTA 날짜는 조회 실패와 같은 503, 재전송에 맡김
+    add_inventory(session, room_type_id, D1, total=2, sold=1 if pms_exists else 0)
+    if pms_exists:
+        add_reservation(session, room_type_id, external_id="X1", check_in=D1, check_out=D2)
+    fake.set("X1", ota(room_type_id, check_in, check_out, status=ota_status))
+
+    response = post_event(client_no_raise, fake)
+
+    assert response.status_code == 503
+    assert fetch_scalar("SELECT COUNT(*) FROM channel_events") == 0
+    assert fetch_scalar("SELECT COUNT(*) FROM reservations") == (1 if pms_exists else 0)
+    assert fetch_scalar("SELECT COUNT(*) FROM inventory") == 1
+    assert sold_of(fetch_scalar, room_type_id, D1) == (1 if pms_exists else 0)
+    if pms_exists:
+        assert fetch_scalar(
+            "SELECT COUNT(*) FROM reservations WHERE check_in = :ci AND check_out = :co AND status = 'confirmed'",
+            {"ci": D1, "co": D2},
+        ) == 1
+
+
 @pytest.mark.parametrize(
     "overrides",
     [

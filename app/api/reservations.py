@@ -5,6 +5,7 @@ from pydantic import BaseModel, model_validator
 from sqlalchemy.orm import Session
 
 from app.db import get_session
+from app.domain import is_valid_stay
 from app.models import ReservationStatus
 from app.services.booking import (
     NotCancellableError,
@@ -25,7 +26,7 @@ class ReservationBody(BaseModel):
 
     @model_validator(mode="after")
     def check_out_after_check_in(self) -> "ReservationBody":
-        if self.check_in >= self.check_out:
+        if not is_valid_stay(self.check_in, self.check_out):
             raise ValueError("check_out must be after check_in")
         return self
 

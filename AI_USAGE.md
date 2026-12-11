@@ -44,3 +44,4 @@ AI 제안을 어떻게 검증하고 고쳤는지 기록, 결정 이유는 관련
 | 데모 reset의 TRUNCATE 로직을 conftest와 공통함수로 합치기 | 기각 | 테스트 정리가 데모 기능 코드에 의존하게 됨<br>데모를 빼면 테스트 정리가 깨짐<br>각자 따로 유지 | reviewer 검토<br>`app/repositories/demo.py`, `tests/conftest.py` 비교 | 데모 설계 (ADR 없음) |
 | 데모 페이지에 오류 처리와 실행 중 버튼 비활성화 누락 | 보완 | reset 실패나 네트워크 오류 시 화면이 "실행 중..."에서 멈춤<br>재실행하면 이전 요청이 새 재고를 차감해 FAIL<br>오류 표시, 네트워크 오류는 기타 집계, 실행 중 버튼 비활성화 추가 | reviewer 시나리오<br>브라우저 실행 확인 | 데모 설계 (ADR 없음) |
 | 기동 시 create_all 추가 후 compose가 DB 준비 뒤 app을 기동하므로 문제없음 | 틀림 | healthcheck가 소켓으로 확인해 DB 초기화용 임시 서버에서 healthy 판정<br>새 DB에서 app 기동 실패<br>healthcheck를 TCP(127.0.0.1)로 변경 | 실측: 처음부터 clone해서 기동<br>수정 후 새 DB로 3회 기동 | 데모 설계 (ADR 없음) |
+| OTA 날짜 오류 테스트가 확정 상태만 검증 | 보완 | 구현 보고는 취소 건도 503이라 했으나 이를 고정하는 테스트 없음<br>검사를 확정 건으로 좁혀도 테스트 통과<br>OTA 상태 parametrize 추가 | reviewer 검토<br>테스트: OTA가 체크아웃이 체크인보다 늦지 않은 예약을 주면 503이고 변화 없음 | ADR 0002 |

@@ -125,6 +125,25 @@ def test_같은_예약을_동시에_취소해도_sold는_1회만_감소(session,
     assert status_of(fetch_scalar, target) == "cancelled"
 
 
+def test_매진_날짜에_취소와_새_예약이_동시에_와도_sold는_확정_예약_수와_같음(session, session_factory, room_type_id, run_concurrently, fetch_scalar):
+    # 동시성 관점: 같은 재고 행에 감소와 조건부 증가가 섞임, 0번 스레드만 취소
+    add_inventory(session, room_type_id, D1, total=1, sold=1)
+    target = add_app_reservation(session, room_type_id, D1, D2)
+
+    def act(i):
+        return cancel(session_factory, target) if i == 0 else book(session_factory, room_type_id, D1, D2)
+
+    results = run_concurrently(10, act)
+
+    assert results[0] is None
+    assert unexpected(results[1:], int, SoldOutError) == []
+    assert sum(isinstance(r, int) and not isinstance(r, bool) for r in results[1:]) <= 1
+    assert status_of(fetch_scalar, target) == "cancelled"
+    sold = sold_of(fetch_scalar, room_type_id, D1)
+    assert sold <= 1
+    assert sold == confirmed_covering(fetch_scalar, room_type_id, D1)
+
+
 def test_취소된_예약을_다시_취소해도_sold_변화_없음(session, session_factory, room_type_id, fetch_scalar):
     # 상태 전이 관점: 취소 두 번은 예외 없이 no-op
     add_inventory(session, room_type_id, D1, total=2, sold=2)

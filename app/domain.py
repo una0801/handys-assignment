@@ -4,6 +4,10 @@ from datetime import date, timedelta
 from typing import Iterable, Iterator
 
 
+class RoomTypeNotFoundError(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class ReservationRequest:
     room_type_id: int
@@ -17,6 +21,11 @@ class OtaEvent:
     event_id: str
     external_id: str
     event_type: str
+
+
+def is_valid_stay(check_in: date, check_out: date) -> bool:
+    # reservations CHECK (check_in < check_out)와 같은 판정
+    return check_in < check_out
 
 
 def stay_dates(check_in: date, check_out: date) -> Iterator[date]:
