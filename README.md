@@ -61,9 +61,26 @@
 - 대사 정기 실행, OTA 목록 페이지네이션
 - 데모에 OTA 중복·순서 뒤바뀜 시나리오 추가 (데모용 모의 OTA 필요)
 - 오버부킹 알림 기준을 상태 전이에서 작업 생성으로 변경 (ADR 0003)
+- OTA 조회 결과의 객실 타입이 우리 DB에 없으면 대사 전체가 멈춤: 조회 결과 검증에 객실 타입 확인 추가
 
 ## 설계
 결정 근거와 대안 비교는 [`docs/adr/`](docs/adr/README.md)에 둠
+
+### 전체 구성
+```mermaid
+flowchart TB
+    App[자체 앱] -->|POST /reservations| RA[자체 앱 예약<br/>조건부 UPDATE로 차감]
+    Hook[OTA webhook] -->|POST /ota/channel/events| F
+    Op[운영 배치] -->|POST /ota/channel/reconcile| CA[대사<br/>OTA 목록과 PMS 예약 비교]
+    CA -->|불일치 1건마다 같은 흐름| F[OTA 반영 흐름<br/>예약 행 락 안에서 OTA 재조회]
+    CA -.->|목록 조회| OAPI[OTA 조회 API]
+    F -.->|예약 현재 상태 조회| OAPI
+    RA --> DB[(MySQL<br/>inventory, reservations<br/>channel_events, ops_tasks)]
+    F --> DB
+    F -->|오버부킹이면 커밋 후| N[알림]
+    style F fill:#ffe9a8,stroke:#d4a000
+```
+
 
 | 문제 | 결정 | ADR |
 |---|---|---|
@@ -72,6 +89,71 @@
 | OTA 선판매로 재고 초과 | `sold > total` 허용, 예약 `overbooked`, 운영자 할 일과 알림 | [0003](docs/adr/0003-ota-overbooking.md) |
 | webhook 중복 수신 | `UNIQUE(channel, event_id)` INSERT를 예약 반영과 같은 트랜잭션에 | [0004](docs/adr/0004-event-dedup-transaction.md) |
 | webhook 누락 | OTA 목록과 비교해 불일치를 webhook과 같은 반영 경로로 | [0005](docs/adr/0005-reconciliation.md) |
+
+### 처리 흐름
+
+#### 자체 앱: 마지막 1실 동시 예약 (ADR 0001)
+```mermaid
+sequenceDiagram
+    participant A as 고객 A
+    participant B as 고객 B
+    participant API as PMS
+    participant DB as MySQL
+
+    par 동시 요청
+        A->>API: POST /reservations
+        B->>API: POST /reservations
+    end
+    API->>DB: A: 예약 INSERT
+    API->>DB: A: UPDATE inventory SET sold = sold + 1<br/>WHERE sold < total
+    DB-->>API: 1행 (재고 행 락)
+    API->>DB: B: 예약 INSERT
+    API->>DB: B: 같은 UPDATE
+    Note over DB: B는 A 커밋까지 대기
+    API->>DB: A: COMMIT
+    API-->>A: 201
+    DB-->>API: B: 0행 (최신 sold로 다시 평가)
+    API->>DB: B: ROLLBACK
+    API-->>B: 409 매진
+```
+
+#### OTA 반영 흐름 (ADR 0002, 0003, 0004)
+```mermaid
+flowchart TD
+    S[webhook 또는 대사 불일치] --> E{channel_events INSERT}
+    E -->|1062 중복| R1[200 이미 처리]
+    E --> L[예약 행 락<br/>없으면 pending 행 생성 후 락]
+    L --> Q{락 안에서 OTA 현재 상태 조회}
+    Q -->|timeout, 데드락| R2[5xx<br/>OTA 재전송으로 재시도]
+    Q -->|OTA에 없음, 재고 잡은 예약| R3[재고 유지, 운영자 할 일<br/>200]
+    Q -->|객실 타입 다름| R3
+    Q -->|정상| U[예약을 OTA 값으로 갱신<br/>날짜별 재고 증감, stay_date 오름차순]
+    U --> O{늘어난 날짜에<br/>sold > total}
+    O -->|예| OB[overbooked<br/>운영자 할 일]
+    O -->|아니오| C[COMMIT]
+    OB --> C
+    C --> N{이번에 overbooked로 바뀜}
+    N -->|예| AL[알림] --> R4[200]
+    N -->|아니오| R4
+```
+
+#### 예약 상태
+```mermaid
+stateDiagram-v2
+    [*] --> confirmed: 자체 앱 예약 성공
+    [*] --> pending: OTA webhook 첫 수신
+    pending --> confirmed: OTA 확정, 재고 충분
+    pending --> overbooked: OTA 확정, 재고 초과
+    pending --> cancelled: OTA 취소 먼저 도착
+    confirmed --> cancelled: 취소, sold - 1
+    confirmed --> overbooked: OTA 날짜 변경으로 초과
+    cancelled --> confirmed: OTA 재확정
+    overbooked --> cancelled: OTA 취소, sold - 1
+    note right of overbooked
+        confirmed로 되돌리는 것은 운영자
+        OTA가 confirmed를 보내도 유지
+    end note
+```
 
 ### 대안 검토 요약
 | 선택 | 대신 쓰지 않은 것 | 이유 |
@@ -118,7 +200,7 @@ docker compose down
 - `DEMO_ENABLED=1`일 때만 열림 (compose `app` 서비스에만 설정)
 
 ## 검증
-- 테스트 215건 통과 (parametrize 포함)
+- 테스트 227건 통과 (parametrize 포함)
 - 동시성 테스트는 실제 MySQL에 스레드로 동시 요청
 
 | 대상 | 대표 테스트 |
@@ -150,8 +232,17 @@ docker compose down
   - `implementer`가 테스트를 통과하는 구현
   - `reviewer`가 ADR·규칙 기준으로 읽기 전용 검토
   - 단계마다 결정은 사람
-- 검토 기록: [`AI_USAGE.md`](AI_USAGE.md) 32건
-  - 채택 4, 보완 14, 틀림 12, 기각 2
+- 검토 기록: [`AI_USAGE.md`](AI_USAGE.md) 33건
+  - 채택 4, 보완 15, 틀림 12, 기각 2
+
+```mermaid
+pie showData
+    "보완" : 15
+    "틀림" : 12
+    "채택" : 4
+    "기각" : 2
+```
+
 - 대표 사례
   - AI가 "재조회 방식도 동시 처리 race 때문에 version이 필요"하다며 version 가정 방식을 추천 → 예약 행 락 안에서 재조회하면 조회 순서와 커밋 순서가 같아져 version 없이 성립, 틀림 (ADR 0002)
   - 예약 행 잠금 방식을 AI 제안 두 가지 모두 실측·테스트로 반박 (관계없는 예약 INSERT 대기, 신규 예약 데드락) 후 존재 여부로 분기 (ADR 0002)
