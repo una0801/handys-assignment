@@ -243,13 +243,13 @@ docker compose down
   - `implementer`가 테스트를 통과하는 구현
   - `reviewer`가 ADR·규칙 기준으로 읽기 전용 검토
   - 단계마다 결정은 사람
-- 검토 기록: [`AI_USAGE.md`](AI_USAGE.md) 33건
-  - 채택 4, 보완 15, 틀림 12, 기각 2
+- 검토 기록: [`AI_USAGE.md`](AI_USAGE.md) 36건
+  - 채택 4, 보완 17, 틀림 13, 기각 2
 
 ```mermaid
 pie showData
-    "보완" : 15
-    "틀림" : 12
+    "보완" : 17
+    "틀림" : 13
     "채택" : 4
     "기각" : 2
 ```
