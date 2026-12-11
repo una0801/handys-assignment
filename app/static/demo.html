@@ -2,36 +2,340 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>재고 정합성 데모</title>
 <style>
-  body { font-family: sans-serif; max-width: 480px; margin: 40px auto; }
-  label { display: block; margin: 8px 0; }
-  #verdict, #otaVerdict { font-size: 24px; font-weight: bold; }
-  .note { font-size: 13px; color: #666; }
+:root {
+  --neutral-1: #fcfdfd; --neutral-2: #f7f9f9; --neutral-3: #eef1f2; --neutral-4: #e4e9ea;
+  --neutral-5: #d9dfe1; --neutral-6: #cbd4d6; --neutral-11: #5d6567; --neutral-12: #2a2f30;
+  --accent-3: #e1f5fb; --accent-11: #376c7a; --accent-12: #17323a;
+  --success-3: #e0f8e0; --success-11: #337437;
+  --error-3: #ffebe9; --error-11: #974843;
+  --warning-3: #f9f0dd; --warning-11: #76602f;
+  --background: var(--neutral-1); --surface: var(--neutral-2); --surface-hover: var(--neutral-3); --surface-active: var(--neutral-4);
+  --border-subtle: var(--neutral-5); --border: var(--neutral-6); --border-control: #869093;
+  --text: var(--neutral-12); --text-secondary: var(--neutral-11); --text-on-solid: var(--neutral-1);
+  --accent-solid: var(--accent-11); --accent-solid-hover: var(--accent-12); --accent-text: var(--accent-11); --accent-bg-subtle: var(--accent-3);
+  --success-bg: var(--success-3); --success-text: var(--success-11);
+  --error-bg: var(--error-3); --error-text: var(--error-11);
+  --warning-bg: var(--warning-3); --warning-text: var(--warning-11);
+  --font-sans: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", "Malgun Gothic", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --text-xs: 12px; --text-sm: 13px; --text-md: 14px; --text-lg: 16px; --text-xl: 20px; --text-2xl: 28px;
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px;
+  --radius: 6px; --topbar-h: 56px; --sidebar-w: 248px;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--background); color: var(--text); font: 400 var(--text-md)/20px var(--font-sans); word-break: keep-all; overflow-wrap: break-word; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, h4, p, ol, ul, dl, dd { margin: 0; padding: 0; }
+ol, ul { list-style: none; }
+.num, .mono { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono); font-size: var(--text-sm); }
+svg { display: block; flex: none; }
+.app { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); grid-template-rows: var(--topbar-h) 1fr; min-height: 100vh; }
+.topbar { grid-column: 1 / -1; display: flex; align-items: center; padding: 0 var(--s-5); border-bottom: 1px solid var(--border); }
+.topbar h1 { font-size: var(--text-lg); line-height: 24px; font-weight: 600; white-space: nowrap; }
+input { height: 32px; padding: 0 var(--s-2); border: 1px solid var(--border-control); border-radius: var(--radius); background: var(--background); color: var(--text); font: var(--text-sm) var(--font-mono); font-variant-numeric: tabular-nums; }
+input:disabled { background: var(--surface-hover); color: var(--text-secondary); cursor: not-allowed; }
+.sidebar { background: var(--surface); border-right: 1px solid var(--border); padding: var(--s-4) var(--s-3); }
+.group + .group { margin-top: var(--s-5); }
+.group h2 { padding: 0 var(--s-2); margin-bottom: var(--s-1); font-size: var(--text-xs); line-height: 16px; font-weight: 600; color: var(--text-secondary); }
+.item { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--s-3); align-items: start; width: 100%; padding: var(--s-2); border: 0; border-radius: var(--radius); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.item + .item { margin-top: 2px; }
+.item:hover:not(:disabled) { background: var(--surface-hover); }
+.item:disabled { cursor: not-allowed; }
+.item[aria-current="true"] { background: var(--surface-active); }
+.item b { display: block; font-weight: 500; }
+.item small { display: block; font-size: var(--text-sm); line-height: 18px; color: var(--text-secondary); }
+.item .marker { margin-top: 2px; }
+.item:disabled b { color: var(--text-secondary); font-weight: 400; }
+.item[aria-current="true"]:disabled b { color: var(--text); font-weight: 500; }
+.lock, .note { font-size: var(--text-sm); line-height: 18px; color: var(--text-secondary); }
+.lock { margin: var(--s-4) var(--s-2) 0; padding-top: var(--s-3); border-top: 1px solid var(--border-subtle); }
+.note { margin-top: var(--s-2); }
+.note:empty { display: none; }
+/* 상태 marker: 색과 모양 함께 */
+.marker { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; }
+.marker.idle { border: 1.5px solid var(--border-control); }
+.marker.pass, .marker.fail { background: var(--success-text); color: var(--text-on-solid); }
+.marker.fail { background: var(--error-text); }
+.marker.running { border: 1.5px solid var(--accent-solid); }
+.marker.running::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-solid); }
+.main { min-width: 0; display: flex; flex-direction: column; }
+.head { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s-6); padding: var(--s-5) var(--s-6); border-bottom: 1px solid var(--border); }
+.adr { display: flex; gap: var(--s-2); font-size: var(--text-sm); line-height: 18px; color: var(--accent-text); font-weight: 500; }
+.head h2 { margin-top: var(--s-1); font-size: var(--text-xl); line-height: 28px; font-weight: 600; }
+.facts { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: var(--s-2) var(--s-4); margin-top: var(--s-4); max-width: 680px; }
+.facts dt { color: var(--text-secondary); }
+/* 실행 버튼 아래 끝을 기대 문구 마지막 줄에 맞춤, 구분선은 전체 높이 */
+.runbox { display: flex; flex-direction: column; justify-content: flex-end; width: 264px; padding-left: var(--s-5); border-left: 1px solid var(--border); }
+.fields { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s-2) var(--s-3); align-items: center; }
+.fields label { color: var(--text-secondary); font-size: var(--text-sm); }
+.fields input { width: 100%; }
+.params { display: contents; }
+.run { width: 100%; margin-top: var(--s-4); height: 36px; padding: 0 var(--s-4); border: 1px solid var(--accent-solid); border-radius: var(--radius); background: var(--accent-solid); color: var(--text-on-solid); font: 600 var(--text-md) var(--font-sans); cursor: pointer; white-space: nowrap; }
+.run:hover:not(:disabled) { background: var(--accent-solid-hover); border-color: var(--accent-solid-hover); }
+.run:disabled { background: var(--surface-hover); border-color: var(--border); color: var(--text-secondary); cursor: not-allowed; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent-solid); outline-offset: 2px; }
+.section { padding: var(--s-5) var(--s-6); }
+.results { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); border-top: 1px solid var(--border); }
+.results.idle { grid-template-columns: minmax(0, 1fr); }
+#verdictPane { border-left: 1px solid var(--border); }
+.section-title { display: flex; align-items: baseline; gap: var(--s-2); margin-bottom: var(--s-3); }
+.section-title h3 { font-size: var(--text-md); font-weight: 600; }
+.section-title span { color: var(--text-secondary); }
+.steps { border: 1px solid var(--border); border-radius: var(--radius); }
+.step { display: grid; grid-template-columns: 24px minmax(0, 1fr) minmax(0, 360px) 152px; column-gap: var(--s-4); align-items: center; min-height: 44px; padding: var(--s-2) var(--s-4); }
+.step + .step { border-top: 1px solid var(--border-subtle); }
+.step.th { min-height: 32px; background: var(--surface); border-radius: var(--radius) var(--radius) 0 0; font-size: var(--text-xs); line-height: 16px; color: var(--text-secondary); font-weight: 500; }
+.step .n { color: var(--text-secondary); }
+.step small { display: block; font-size: var(--text-sm); line-height: 18px; color: var(--text-secondary); }
+.step .call { color: var(--text-secondary); overflow-wrap: anywhere; }
+.step .code { justify-self: end; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-1); }
+.step.now { box-shadow: inset 2px 0 0 var(--accent-solid); background: var(--accent-bg-subtle); }
+.step.now .n, .step.now .label { color: var(--accent-12); font-weight: 600; }
+.step.todo .label { color: var(--text-secondary); }
+.pill { display: inline-flex; align-items: center; height: 22px; padding: 0 var(--s-2); border-radius: var(--radius); font: 600 var(--text-xs)/16px var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pill.ok { background: var(--success-bg); color: var(--success-text); }
+.pill.warn { background: var(--warning-bg); color: var(--warning-text); }
+.pill.bad { background: var(--error-bg); color: var(--error-text); }
+.pill.busy { background: var(--background); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-solid); font-family: var(--font-sans); }
+.pill.wait { color: var(--text-secondary); font-weight: 400; font-family: var(--font-sans); padding: 0; }
+.empty { color: var(--text-secondary); padding: var(--s-4) 0; }
+.guide { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-5); max-width: 960px; }
+.guide li { display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: var(--s-3); align-items: center; }
+.guide .gn { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--border-control); font-size: var(--text-xs); font-weight: 600; }
+.stats { display: flex; align-items: flex-end; gap: var(--s-6); }
+.stat dt { color: var(--text-secondary); font-size: var(--text-sm); line-height: 18px; }
+.stat dd { font-size: var(--text-2xl); line-height: 36px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat dd .of { color: var(--text-secondary); font-weight: 400; }
+.stat.over dd { color: var(--error-text); }
+.bk-title { margin-top: var(--s-5); font-size: var(--text-xs); line-height: 16px; font-weight: 600; color: var(--text-secondary); }
+.bookings { margin-top: var(--s-1); border-top: 1px solid var(--border-subtle); }
+.bookings li { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; column-gap: var(--s-3); align-items: center; min-height: 36px; border-bottom: 1px solid var(--border-subtle); }
+.bookings .ch { color: var(--text-secondary); }
+.bookings .over { color: var(--error-text); font-weight: 600; }
+.verdict { display: flex; align-items: center; gap: var(--s-3); }
+.verdict .pill { height: 28px; padding: 0 var(--s-3); font-size: var(--text-sm); }
+.verdict p { font-size: var(--text-lg); line-height: 24px; font-weight: 600; }
+.checks { margin-top: var(--s-4); border-top: 1px solid var(--border-subtle); }
+.checks li { display: grid; grid-template-columns: 16px minmax(0, 1fr); column-gap: var(--s-3); align-items: center; padding: var(--s-2) 0; border-bottom: 1px solid var(--border-subtle); }
+.checks li.no .txt { color: var(--error-text); }
+.marker svg { width: 10px; height: 10px; }
+.checks svg { width: 16px; height: 16px; }
+.checks li.yes svg { color: var(--success-text); } .checks li.no svg { color: var(--error-text); }
+@media (max-width: 760px) {
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr; }
+  .topbar { padding: var(--s-3) var(--s-4); }
+  .sidebar { border-right: 0; border-bottom: 1px solid var(--border); padding: var(--s-2) var(--s-4); }
+  .sidebar nav { display: flex; gap: var(--s-1); overflow-x: auto; scrollbar-width: none; }
+  .group { display: flex; gap: var(--s-1); align-items: center; flex: none; }
+  .group + .group { margin-top: 0; padding-left: var(--s-2); border-left: 1px solid var(--border); margin-left: var(--s-1); }
+  .group h2 { margin: 0; padding: 0 var(--s-1); white-space: nowrap; }
+  .item { width: auto; flex: none; grid-template-columns: 16px auto; align-items: center; }
+  .item + .item { margin-top: 0; }
+  .item small, .lock { display: none; }
+  .item b { white-space: nowrap; }
+  .head { grid-template-columns: minmax(0, 1fr); padding: var(--s-5) var(--s-4); }
+  .runbox { width: auto; margin-top: var(--s-5); padding: var(--s-4) 0 0; border-left: 0; border-top: 1px solid var(--border); }
+  .run { height: 44px; }
+  .guide { grid-template-columns: minmax(0, 1fr); gap: var(--s-4); }
+  .facts { grid-template-columns: 32px minmax(0, 1fr); }
+  .section { padding: var(--s-5) var(--s-4); }
+  .step { grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: var(--s-3); padding: var(--s-2) var(--s-3); }
+  .step .call { grid-column: 2; grid-row: 2; }
+  .step .code { grid-column: 3; grid-row: 1 / span 2; }
+  .step.th { display: none; }
+  .results { grid-template-columns: minmax(0, 1fr); }
+  #verdictPane { border-left: 0; border-top: 1px solid var(--border); }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
-<h1>재고 정합성 데모</h1>
-<label>객실 수 <input id="rooms" type="number" min="1" value="1"></label>
-<label>동시 요청 수 <input id="requests" type="number" min="1" value="50"></label>
-<label>숙박일 <input id="stayDate" type="date"></label>
-<p class="note">브라우저는 호스트당 동시 요청 약 6개로 제한, 실제 N개 동시 요청 아님 (전체 동시성은 pytest로 검증)</p>
-<button id="run">실행</button>
-<pre id="result"></pre>
-<div id="verdict"></div>
-<h2>OTA 시나리오</h2>
-<p class="note">객실 1실, 위 숙박일 사용</p>
-<p class="note">브라우저 동시 연결 제한은 위와 같음, 20건 동시 webhook은 pytest로 검증</p>
-<button class="ota" data-scenario="duplicate">중복 webhook</button>
-<button class="ota" data-scenario="cancelFirst">취소 먼저 도착</button>
-<button class="ota" data-scenario="otaOversell">OTA 선판매</button>
-<button class="ota" data-scenario="missingWebhook">webhook 누락</button>
-<pre id="otaResult"></pre>
-<div id="otaVerdict"></div>
+<div class="app">
+  <header class="topbar"><h1>재고 정합성 데모</h1></header>
+  <aside class="sidebar">
+    <nav id="nav" aria-label="시나리오"></nav>
+    <p class="lock" id="lock" hidden>실행 중에는 시나리오를 바꿀 수 없음</p>
+  </aside>
+  <main class="main">
+    <div class="head">
+      <div>
+        <p class="adr"><span class="mono" id="adrNo"></span><span id="adrName"></span></p>
+        <h2 id="title"></h2>
+        <dl class="facts"><dt>상황</dt><dd id="situation"></dd><dt>기대</dt><dd id="expect"></dd></dl>
+      </div>
+      <div class="runbox" role="group" aria-label="실행">
+        <div class="fields">
+          <label for="stayDate">숙박일</label><input id="stayDate" type="date">
+          <div class="params" id="params" hidden>
+            <label for="rooms">객실 수</label><input id="rooms" class="num" type="number" min="1" value="1">
+            <label for="requests">동시 요청 수</label><input id="requests" class="num" type="number" min="1" value="50">
+          </div>
+        </div>
+        <p class="note" id="note"></p>
+        <button class="run" id="run" type="button"></button>
+      </div>
+    </div>
+    <section class="section" aria-labelledby="stepsTitle">
+      <div class="section-title"><h3 id="stepsTitle">처리 과정</h3><span class="num" id="stepCount"></span></div>
+      <ol class="steps" id="steps"></ol>
+    </section>
+    <div class="results" id="results">
+      <section class="section" id="guide" aria-labelledby="guideTitle">
+        <div class="section-title"><h3 id="guideTitle">사용 방법</h3></div>
+        <ol class="guide">
+          <li><span class="gn num">1</span><span>시나리오 선택</span></li>
+          <li><span class="gn num">2</span><span>이 시나리오 실행</span></li>
+          <li><span class="gn num">3</span><span>재고와 판정 확인</span></li>
+        </ol>
+      </section>
+      <section class="section" id="invPane" aria-labelledby="invTitle">
+        <div class="section-title"><h3 id="invTitle">재고</h3><span class="mono" id="invDate"></span></div>
+        <div id="inventory"></div>
+      </section>
+      <section class="section" id="verdictPane" aria-labelledby="verdictTitle">
+        <div class="section-title"><h3 id="verdictTitle">판정</h3></div>
+        <div id="verdict" role="status"></div>
+      </section>
+    </div>
+  </main>
+</div>
 <script>
+const CHANNEL = "ota_a";
+const LIMIT_NOTE = "브라우저 동시 연결 제한으로 실제 동시 요청은 더 적음, 전체 검증은 pytest";
+
+// 시나리오 정의: steps는 순서대로 실행, checks는 [근거 문구, 충족 여부] 목록 반환
+const SCENARIOS = [
+  {
+    id: "concurrent", group: "자체 앱", title: "동시 예약", sub: "객실 수보다 많은 요청",
+    adr: ["ADR 0001", "조건부 UPDATE"],
+    situation: "같은 날짜 객실에 자체 앱 예약 요청이 동시에 몰림",
+    expect: "성공(201) 건수가 sold와 같고 sold는 total을 넘지 않음",
+    note: LIMIT_NOTE,
+    steps: [
+      {
+        label: "자체 앱 동시 예약", call: "POST /reservations", key: "statuses",
+        run: async (ctx) => {
+          const res = await Promise.all(Array.from({ length: ctx.requests }, () => send("POST", "/reservations", ctx.stay)));
+          const statuses = res.map((r) => r.status);
+          return { statuses, note: `요청 ${ctx.requests}건`, value: statuses };
+        },
+      },
+    ],
+    checks({ statuses }, snap, inv) {
+      const count201 = statuses.filter((s) => s === 201).length;
+      return [
+        [`201 ${count201}건 == sold ${inv.sold}`, count201 === inv.sold],
+        [`sold ${inv.sold} <= total ${inv.total}`, inv.sold <= inv.total],
+      ];
+    },
+  },
+  {
+    id: "duplicate", group: "OTA", title: "중복 webhook", sub: "같은 이벤트 20건",
+    adr: ["ADR 0004", "이벤트 중복 차단"],
+    situation: "OTA가 같은 이벤트(E1)를 20번 동시에 재전송",
+    expect: "반영 1건, 나머지 19건은 중복, 예약 OTA-1001은 1건만 confirmed",
+    note: LIMIT_NOTE,
+    steps: [
+      otaStep("OTA-1001", "confirmed"),
+      {
+        label: "webhook E1 20건 동시 수신", call: `POST /ota/${CHANNEL}/events`, key: "results",
+        run: async () => {
+          const res = await Promise.all(Array.from({ length: 20 }, () => webhook("E1", "OTA-1001", "created")));
+          const results = res.map((r) => r.data);
+          const count = (result) => results.filter((r) => r.result === result).length;
+          return { statuses: res.map((r) => r.status), note: `applied ${count("applied")}, duplicate ${count("duplicate")}`, value: results };
+        },
+      },
+    ],
+    checks({ results }, snap, inv) {
+      const applied = results.filter((r) => r.result === "applied").length;
+      const duplicate = results.filter((r) => r.result === "duplicate").length;
+      const rows = snap.reservations.filter((r) => r.external_id === "OTA-1001");
+      return [
+        [`applied ${applied}건 (기대 1)`, applied === 1],
+        [`duplicate ${duplicate}건 (기대 19)`, duplicate === 19],
+        [`OTA-1001 예약 행 ${rows.length}건, 상태 ${rows[0]?.status}`, rows.length === 1 && rows[0].status === "confirmed"],
+        [`sold ${inv.sold} (기대 1)`, inv.sold === 1],
+      ];
+    },
+  },
+  {
+    id: "cancelFirst", group: "OTA", title: "취소 먼저 도착", sub: "순서 뒤바뀜",
+    adr: ["ADR 0002", "재조회 반영"],
+    situation: "OTA 예약 OTA-1002의 취소 webhook이 생성 webhook보다 먼저 도착",
+    expect: "도착 순서와 상관없이 최종 cancelled, sold 0",
+    steps: [
+      otaStep("OTA-1002", "cancelled"),
+      hookStep("E2", "OTA-1002", "cancelled", "취소 webhook 먼저 수신"),
+      hookStep("E1", "OTA-1002", "created", "생성 webhook 나중 수신"),
+    ],
+    checks(_, snap, inv) {
+      const status = byExternalId(snap, "OTA-1002")?.status;
+      return [[`OTA-1002 상태 ${status}`, status === "cancelled"], [`sold ${inv.sold} (기대 0)`, inv.sold === 0]];
+    },
+  },
+  {
+    id: "otaOversell", group: "OTA", title: "OTA 선판매", sub: "마지막 1실 이후 판매",
+    adr: ["ADR 0003", "오버부킹 처리"],
+    situation: "자체 앱이 마지막 1실을 판 직후 OTA에서도 같은 날짜가 팔림",
+    expect: "OTA 예약은 거절하지 않고 overbooked로 기록, 운영자 할 일 1건",
+    steps: [
+      {
+        label: "자체 앱이 마지막 1실 예약", call: "POST /reservations",
+        run: async (ctx) => done(must(await send("POST", "/reservations", ctx.stay), "자체 앱 예약")),
+      },
+      otaStep("OTA-1003", "confirmed"),
+      hookStep("E1", "OTA-1003", "created", "OTA webhook 수신, 재조회 후 반영"),
+    ],
+    checks(_, snap, inv) {
+      const ota = byExternalId(snap, "OTA-1003");
+      const tasks = snap.ops_tasks.filter((t) => t.reservation_id === ota?.id && t.type === "overbooking");
+      return [
+        [`OTA-1003 상태 ${ota?.status}`, ota?.status === "overbooked"],
+        [`sold ${inv.sold} / total ${inv.total} (초과분이 기록으로 남음)`, inv.sold === 2 && inv.total === 1],
+        [`운영자 할 일 overbooking ${tasks.length}건`, tasks.length === 1],
+      ];
+    },
+  },
+  {
+    id: "missingWebhook", group: "OTA", title: "webhook 누락", sub: "대사로 복구",
+    adr: ["ADR 0005", "대사"],
+    situation: "OTA에 예약 OTA-1004가 생겼지만 webhook이 오지 않음",
+    expect: "대사가 OTA에만 있는 예약을 찾아 반영, sold 1",
+    steps: [
+      otaStep("OTA-1004", "confirmed", "OTA에 예약 OTA-1004 저장 (webhook 없음)"),
+      {
+        label: "대사 실행", call: `POST /ota/${CHANNEL}/reconcile?since=숙박일`, key: "items",
+        run: async (ctx) => {
+          const r = must(await send("POST", `/ota/${CHANNEL}/reconcile?since=${ctx.stayDate}`), "대사");
+          const note = r.data.items.map((i) => `${i.external_id} ${i.kind} ${i.result}`).join(", ");
+          return { statuses: [r.status], note, value: r.data.items };
+        },
+      },
+    ],
+    checks({ items }, snap, inv) {
+      const status = byExternalId(snap, "OTA-1004")?.status;
+      return [
+        [`대사 결과 ${items.length}건, ${items[0]?.kind ?? "없음"}`, items.length === 1 && items[0].kind === "ota_only"],
+        [`OTA-1004 상태 ${status}`, status === "confirmed"],
+        [`sold ${inv.sold} (기대 1)`, inv.sold === 1],
+      ];
+    },
+  },
+];
+
+// 시나리오별 실행 결과, 화면은 항상 이 값에서 다시 그림
+const state = {};
+let current = SCENARIOS[0].id;
+
 const $ = (id) => document.getElementById(id);
 const pad = (n) => String(n).padStart(2, "0");
 const localDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 function nextDay(isoDate) {
   const [y, m, d] = isoDate.split("-").map(Number);
@@ -40,149 +344,202 @@ function nextDay(isoDate) {
 
 $("stayDate").value = nextDay(localDate(new Date()));
 
-function sendJson(method, url, body) {
-  return fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+// 응답을 { status, data }로 통일, 네트워크 오류는 status 0
+async function send(method, url, body) {
+  const init = { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) };
+  try {
+    const res = await fetch(url, init);
+    return { status: res.status, data: await res.json().catch(() => null) };
+  } catch {
+    return { status: 0, data: null };
+  }
 }
 
-const postJson = (url, body) => sendJson("POST", url, body);
+function must(r, label) {
+  if (r.status < 200 || r.status >= 300) throw new Error(`${label} 실패: ${r.status}`);
+  return r;
+}
 
-// 어떤 실행이든 페이지의 모든 버튼을 함께 잠금
-const setButtonsDisabled = (disabled) => document.querySelectorAll("button").forEach((b) => (b.disabled = disabled));
+const done = (r, note) => ({ statuses: [r.status], note, value: r.data });
+const byExternalId = (snap, externalId) => snap.reservations.find((r) => r.external_id === externalId);
+const putOta = (ctx, externalId, status) =>
+  send("PUT", `/demo/ota/${CHANNEL}/reservations/${externalId}`, { ...ctx.stay, status }).then((r) => must(r, "모의 OTA 저장"));
+const webhook = (eventId, externalId, eventType) =>
+  send("POST", `/ota/${CHANNEL}/events`, { event_id: eventId, external_id: externalId, event_type: eventType })
+    .then((r) => must(r, "webhook"));
 
-$("run").onclick = async () => {
-  const rooms = Number($("rooms").value);
-  const requests = Number($("requests").value);
+function otaStep(externalId, status, label = `OTA에 예약 ${externalId} ${status} 저장`) {
+  return { label, call: `PUT /demo/ota/${CHANNEL}/reservations/${externalId}`, run: async (ctx) => done(await putOta(ctx, externalId, status)) };
+}
+
+function hookStep(eventId, externalId, eventType, label) {
+  return {
+    label: `${label} (${eventId} ${eventType})`, call: `POST /ota/${CHANNEL}/events`,
+    run: async () => {
+      const r = await webhook(eventId, externalId, eventType);
+      return done(r, `result ${r.data.result}`);
+    },
+  };
+}
+
+// 실행 중에는 시나리오 목록, 입력, 실행 버튼을 함께 잠금
+const setButtonsDisabled = (disabled) => document.querySelectorAll("button, input").forEach((el) => (el.disabled = disabled));
+
+async function runScenario(sc) {
   const stayDate = $("stayDate").value;
+  const rooms = sc.id === "concurrent" ? Number($("rooms").value) : 1;
+  const requests = Number($("requests").value);
+  const st = (state[sc.id] = { status: "running", rooms, stayDate, steps: [], checks: [], inv: null, rows: [], error: "" });
   setButtonsDisabled(true);
-  $("result").textContent = "실행 중...";
-  $("verdict").textContent = "";
-
   try {
-    const resetRes = await postJson("/demo/reset", { total_rooms: rooms, stay_date: stayDate });
-    if (!resetRes.ok) throw new Error(`reset 실패: ${resetRes.status}`);
-    const reset = await resetRes.json();
-
-    const body = { room_type_id: reset.room_type_id, check_in: stayDate, check_out: nextDay(stayDate) };
-    // 네트워크 오류는 status 0 으로 기타 집계
-    const responses = await Promise.all(
-      Array.from({ length: requests }, () => postJson("/reservations", body).catch(() => ({ status: 0 })))
-    );
-    const statuses = responses.map((r) => r.status);
-    const count201 = statuses.filter((s) => s === 201).length;
-    const count409 = statuses.filter((s) => s === 409).length;
-    const others = requests - count201 - count409;
-
+    render();
+    const reset = must(await send("POST", "/demo/reset", { total_rooms: rooms, stay_date: stayDate }), "reset");
+    st.steps.push(done(reset));
+    render();
+    const stay = { room_type_id: reset.data.room_type_id, check_in: stayDate, check_out: nextDay(stayDate) };
+    const ctx = { stay, stayDate, requests, out: {} };
+    for (const step of sc.steps) {
+      const result = await step.run(ctx);
+      if (step.key) ctx.out[step.key] = result.value;
+      st.steps.push(result);
+      render();
+    }
     const query = `from=${stayDate}&to=${stayDate}`;
-    const invRes = await fetch(`/room-types/${reset.room_type_id}/inventory?${query}`);
-    if (!invRes.ok) throw new Error(`재고 조회 실패: ${invRes.status}`);
-    const [inv] = await invRes.json();
+    const [inv] = must(await send("GET", `/room-types/${stay.room_type_id}/inventory?${query}`), "재고 조회").data;
     if (!inv) throw new Error("재고 조회 결과 없음");
-    const pass = count201 === inv.sold && inv.sold <= inv.total;
-
-    $("result").textContent = `201: ${count201}\n409: ${count409}\n기타: ${others}\nsold/total: ${inv.sold}/${inv.total}`;
-    $("verdict").textContent = pass ? "PASS" : "FAIL";
-    $("verdict").style.color = pass ? "green" : "red";
+    const snap = must(await send("GET", "/demo/snapshot"), "snapshot").data;
+    st.inv = inv;
+    st.rows = snap.reservations;
+    st.checks = sc.checks(ctx.out, snap, inv);
+    st.status = st.checks.every(([, ok]) => ok) ? "pass" : "fail";
   } catch (e) {
-    $("result").textContent = `오류: ${e.message}`;
+    st.status = "error";
+    st.error = e.message;
   } finally {
     setButtonsDisabled(false);
+    render(true);
   }
-};
-
-const CHANNEL = "ota_a";
-
-async function okJson(res, label) {
-  if (!res.ok) throw new Error(`${label} 실패: ${res.status}`);
-  return res.json();
 }
 
-const putOta = (ctx, externalId, status) =>
-  sendJson("PUT", `/demo/ota/${CHANNEL}/reservations/${externalId}`, { ...ctx.stay, status })
-    .then((r) => okJson(r, "모의 OTA 저장"));
-const webhook = (eventId, externalId, eventType) =>
-  postJson(`/ota/${CHANNEL}/events`, { event_id: eventId, external_id: externalId, event_type: eventType })
-    .then((r) => okJson(r, "webhook"));
-
-const byExternalId = (snap, externalId) => snap.reservations.find((r) => r.external_id === externalId);
-
-// run은 시나리오 실행, check는 snapshot·재고로 [표시 문자열, PASS 여부] 반환
-const scenarios = {
-  duplicate: {
-    run: (ctx) => putOta(ctx, "X1", "confirmed")
-      .then(() => Promise.all(Array.from({ length: 20 }, () => webhook("E1", "X1", "created")))),
-    check(results, snap, inv) {
-      const applied = results.filter((r) => r.result === "applied").length;
-      const duplicate = results.filter((r) => r.result === "duplicate").length;
-      const rows = snap.reservations.filter((r) => r.external_id === "X1");
-      const pass = applied === 1 && duplicate === 19 && rows.length === 1 && rows[0].status === "confirmed" && inv.sold === 1;
-      return [`applied: ${applied}\nduplicate: ${duplicate}\nX1 예약 행: ${rows.length}`, pass];
-    },
-  },
-  cancelFirst: {
-    async run(ctx) {
-      await putOta(ctx, "X2", "cancelled");
-      await webhook("E2", "X2", "cancelled");
-      await webhook("E1", "X2", "created");
-    },
-    check(_, snap, inv) {
-      const status = byExternalId(snap, "X2")?.status;
-      return [`X2: ${status}`, status === "cancelled" && inv.sold === 0];
-    },
-  },
-  otaOversell: {
-    async run(ctx) {
-      await postJson("/reservations", ctx.stay).then((r) => okJson(r, "자체 앱 예약"));
-      await putOta(ctx, "X3", "confirmed");
-      await webhook("E1", "X3", "created");
-    },
-    check(_, snap, inv) {
-      const x3 = byExternalId(snap, "X3");
-      const tasks = snap.ops_tasks.filter((t) => t.reservation_id === x3?.id && t.type === "overbooking");
-      const pass = x3?.status === "overbooked" && tasks.length === 1 && inv.sold === 2 && inv.total === 1;
-      return [`X3: ${x3?.status}\nops_tasks: ${tasks.length}`, pass];
-    },
-  },
-  missingWebhook: {
-    run: (ctx) => putOta(ctx, "X4", "confirmed")
-      .then(() => postJson(`/ota/${CHANNEL}/reconcile?since=${ctx.stayDate}`))
-      .then((r) => okJson(r, "대사")),
-    check({ items }, snap, inv) {
-      const lines = items.map((i) => `${i.external_id} ${i.kind} ${i.result}`).join("\n");
-      const pass = items.length === 1 && items[0].kind === "ota_only" && byExternalId(snap, "X4")?.status === "confirmed" && inv.sold === 1;
-      return [`대사: ${lines}`, pass];
-    },
-  },
+const LABEL = { idle: "미실행", running: "실행 중", pass: "통과", fail: "실패", error: "오류" };
+// 상태 marker와 판정 행이 같이 쓰는 체크/X, 크기는 CSS에서 지정
+const ICON = {
+  pass: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.4 6.6 11.5 12.5 4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  fail: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
 };
+const STATUS_KO = { confirmed: "확정", overbooked: "초과 예약", cancelled: "취소" };
+const EMPTY = '<p class="empty">실행이 끝나면 표시</p>';
+const pillClass = (s) => (s >= 200 && s < 300 ? "ok" : s === 409 ? "warn" : "bad");
 
-document.querySelectorAll(".ota").forEach((button) => {
-  button.onclick = async () => {
-    const scenario = scenarios[button.dataset.scenario];
-    const stayDate = $("stayDate").value;
-    setButtonsDisabled(true);
-    $("otaResult").textContent = "실행 중...";
-    $("otaVerdict").textContent = "";
+function marker(status) {
+  const shape = status === "error" ? "fail" : status;
+  return `<span class="marker ${shape}" role="img" aria-label="${LABEL[status]}">${ICON[shape] || ""}</span>`;
+}
 
-    try {
-      const reset = await postJson("/demo/reset", { total_rooms: 1, stay_date: stayDate }).then((r) => okJson(r, "reset"));
-      const stay = { room_type_id: reset.room_type_id, check_in: stayDate, check_out: nextDay(stayDate) };
-      const outcome = await scenario.run({ stay, stayDate });
+// 같은 코드는 묶어서 "201 × 3" 형태로 표시
+function codePills(statuses) {
+  const counts = new Map();
+  statuses.forEach((s) => counts.set(s, (counts.get(s) || 0) + 1));
+  return [...counts].map(([s, n]) => {
+    const text = (s === 0 ? "기타" : Number(s)) + (statuses.length > 1 ? ` × ${Number(n)}` : "");
+    return `<span class="pill ${pillClass(s)}">${text}</span>`;
+  }).join("");
+}
 
-      const [inv] = await fetch(`/room-types/${reset.room_type_id}/inventory?from=${stayDate}&to=${stayDate}`)
-        .then((r) => okJson(r, "재고 조회"));
-      if (!inv) throw new Error("재고 조회 결과 없음");
-      const snap = await fetch("/demo/snapshot").then((r) => okJson(r, "snapshot"));
-      const [text, pass] = scenario.check(outcome, snap, inv);
+// 목록은 한 번만 만들고 이후에는 선택 표시와 marker만 갱신 (포커스 유지)
+function buildNav() {
+  const groups = [...new Set(SCENARIOS.map((s) => s.group))];
+  $("nav").innerHTML = groups.map((g) => `<div class="group"><h2>${esc(g)}</h2>` + SCENARIOS.filter((s) => s.group === g).map((s) =>
+    `<button class="item" type="button" data-id="${esc(s.id)}"><span class="slot"></span><span><b>${esc(s.title)}</b><small>${esc(s.sub)}</small></span></button>`
+  ).join("") + "</div>").join("");
+  $("nav").querySelectorAll(".item").forEach((b) => (b.onclick = () => { current = b.dataset.id; render(); }));
+}
 
-      $("otaResult").textContent = `${text}\nsold/total: ${inv.sold}/${inv.total}`;
-      $("otaVerdict").textContent = pass ? "PASS" : "FAIL";
-      $("otaVerdict").style.color = pass ? "green" : "red";
-    } catch (e) {
-      $("otaResult").textContent = `오류: ${e.message}`;
-    } finally {
-      setButtonsDisabled(false);
-    }
-  };
-});
+function renderNav() {
+  $("nav").querySelectorAll(".item").forEach((b) => {
+    b.dataset.id === current ? b.setAttribute("aria-current", "true") : b.removeAttribute("aria-current");
+    b.querySelector(".slot").innerHTML = marker(state[b.dataset.id]?.status || "idle");
+  });
+}
+
+function renderSteps(sc, st) {
+  const rooms = st?.rooms ?? (sc.id === "concurrent" ? Number($("rooms").value) : 1);
+  const steps = [{ label: `재고 초기화: ${rooms}실`, call: "POST /demo/reset" }, ...sc.steps];
+  const doneCount = st?.steps.length ?? 0;
+  const running = st?.status === "running";
+  $("stepCount").textContent = `${doneCount} / ${steps.length}`;
+  $("steps").innerHTML = '<li class="step th" aria-hidden="true"><span>#</span><span>단계</span><span>API</span><span class="code">결과</span></li>'
+    + steps.map((step, i) => {
+      const r = st?.steps[i];
+      const failed = i === doneCount && st?.status === "error";
+      const cls = r || !running ? "" : i === doneCount ? "now" : "todo";
+      const note = r?.note ?? (failed ? st.error : "");
+      const tail = r ? codePills(r.statuses)
+        : cls === "now" ? '<span class="pill busy">실행 중</span>'
+        : failed ? '<span class="pill bad">실패</span>' : '<span class="pill wait">대기</span>';
+      return `<li class="step ${cls}" ${cls === "now" ? 'aria-current="step"' : ""}><span class="n num">${i + 1}</span>`
+        + `<span class="label">${esc(step.label)}${note ? `<small>${esc(note)}</small>` : ""}</span>`
+        + `<span class="call mono">${esc(step.call).replaceAll("/", "/<wbr>")}</span><span class="code">${tail}</span></li>`;
+    }).join("");
+}
+
+function renderInventory(st) {
+  $("invDate").textContent = st.stayDate;
+  const inv = st.inv;
+  if (!inv) {
+    $("inventory").innerHTML = st.status === "error" ? '<p class="empty">오류로 중단</p>' : EMPTY;
+    return;
+  }
+  const over = Math.max(inv.sold - inv.total, 0);
+  const rows = st.rows.map((r) => {
+    const app = r.channel === "app";
+    return `<li><span class="ch">${app ? "자체 앱" : "OTA"}</span>${app ? "<span>앱 예약</span>" : `<span class="mono">${esc(r.external_id)}</span>`}`
+      + `<span class="${r.status === "overbooked" ? "over" : ""}">${esc(STATUS_KO[r.status] ?? r.status)}</span></li>`;
+  }).join("");
+  $("inventory").innerHTML = `<dl class="stats"><div class="stat"><dt>판매 / 객실</dt><dd>${Number(inv.sold)}<span class="of"> / ${Number(inv.total)}</span></dd></div>`
+    + `<div class="stat ${over ? "over" : ""}"><dt>초과</dt><dd>${Number(over)}</dd></div></dl>`
+    + `<h4 class="bk-title">예약 ${Number(st.rows.length)}건</h4><ul class="bookings">${rows}</ul>`;
+}
+
+// 판정 영역만 role=status, 시나리오 전환 때는 새 노드로 교체해 읽지 않음
+function renderVerdict(st, live) {
+  const { status, checks } = st;
+  const met = checks.filter(([, ok]) => ok).length;
+  const pill = { pass: ["ok", "PASS"], fail: ["bad", "FAIL"], error: ["bad", "오류"] }[status];
+  const message = { pass: `${checks.length}개 조건 모두 충족`, fail: `${checks.length}개 중 ${met}개 충족`, error: st.error }[status];
+  const html = !pill ? EMPTY
+    : `<div class="verdict"><span class="pill ${pill[0]}">${pill[1]}</span><p>${esc(message)}</p></div>`
+      + `<ul class="checks">${checks.map(([text, ok]) => `<li class="${ok ? "yes" : "no"}">${ICON[ok ? "pass" : "fail"]}<span class="txt">${esc(text)}</span></li>`).join("")}</ul>`;
+  const el = live ? $("verdict") : $("verdict").cloneNode(false);
+  el.innerHTML = html;
+  if (!live) $("verdict").replaceWith(el);
+}
+
+function render(live = false) {
+  const sc = SCENARIOS.find((s) => s.id === current);
+  const st = state[sc.id];
+  const running = st?.status === "running";
+  renderNav();
+  $("lock").hidden = !running;
+  [$("adrNo").textContent, $("adrName").textContent] = sc.adr;
+  for (const key of ["title", "situation", "expect"]) $(key).textContent = sc[key];
+  $("params").hidden = sc.id !== "concurrent";
+  $("note").textContent = sc.note ?? "";
+  $("run").textContent = running ? "실행 중…" : "이 시나리오 실행";
+  renderSteps(sc, st);
+  // 실행 전에는 결과 행 대신 사용 방법 표시
+  $("results").classList.toggle("idle", !st);
+  $("guide").hidden = Boolean(st);
+  for (const id of ["invPane", "verdictPane"]) $(id).hidden = !st;
+  if (st) {
+    renderInventory(st);
+    renderVerdict(st, live);
+  }
+}
+
+$("run").onclick = () => runScenario(SCENARIOS.find((s) => s.id === current));
+buildNav();
+render();
 </script>
 </body>
 </html>
