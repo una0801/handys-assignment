@@ -89,12 +89,22 @@
 - `app/clients/`: OTA 조회, 알림 (테스트에서 가짜로 교체)
 
 ## 실행 방법
+- 필요: Docker, Docker Compose
+- 포트: API 8001, MySQL 3307
+
 ```bash
+git clone https://github.com/una0801/handys-assignment.git
+cd handys-assignment
 docker compose up -d --build
 
 # 전체 테스트 (컨테이너 안, 테스트 DB pms_test 사용)
 docker compose exec app pytest
+
+# 종료
+docker compose down
 ```
+
+- API 문서: `http://localhost:8001/docs`
 
 ### 데모
 - `http://localhost:8001/demo`
@@ -140,8 +150,8 @@ docker compose exec app pytest
   - `implementer`가 테스트를 통과하는 구현
   - `reviewer`가 ADR·규칙 기준으로 읽기 전용 검토
   - 단계마다 결정은 사람
-- 검토 기록: [`AI_USAGE.md`](AI_USAGE.md) 31건
-  - 채택 4, 보완 14, 틀림 11, 기각 2
+- 검토 기록: [`AI_USAGE.md`](AI_USAGE.md) 32건
+  - 채택 4, 보완 14, 틀림 12, 기각 2
 - 대표 사례
   - AI가 "재조회 방식도 동시 처리 race 때문에 version이 필요"하다며 version 가정 방식을 추천 → 예약 행 락 안에서 재조회하면 조회 순서와 커밋 순서가 같아져 version 없이 성립, 틀림 (ADR 0002)
   - 예약 행 잠금 방식을 AI 제안 두 가지 모두 실측·테스트로 반박 (관계없는 예약 INSERT 대기, 신규 예약 데드락) 후 존재 여부로 분기 (ADR 0002)
