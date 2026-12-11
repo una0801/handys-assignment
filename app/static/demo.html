@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>동시 예약 데모</title>
+<style>
+  body { font-family: sans-serif; max-width: 480px; margin: 40px auto; }
+  label { display: block; margin: 8px 0; }
+  #verdict { font-size: 24px; font-weight: bold; }
+  .note { font-size: 13px; color: #666; }
+</style>
+</head>
+<body>
+<h1>동시 예약 데모</h1>
+<label>객실 수 <input id="rooms" type="number" min="1" value="1"></label>
+<label>동시 요청 수 <input id="requests" type="number" min="1" value="50"></label>
+<label>숙박일 <input id="stayDate" type="date"></label>
+<p class="note">브라우저는 호스트당 동시 요청 약 6개로 제한, 실제 N개 동시 요청 아님 (전체 동시성은 pytest로 검증)</p>
+<button id="run">실행</button>
+<pre id="result"></pre>
+<div id="verdict"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const pad = (n) => String(n).padStart(2, "0");
+const localDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+function nextDay(isoDate) {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  return localDate(new Date(y, m - 1, d + 1));
+}
+
+$("stayDate").value = nextDay(localDate(new Date()));
+
+async function postJson(url, body) {
+  return fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+}
+
+$("run").onclick = async () => {
+  const rooms = Number($("rooms").value);
+  const requests = Number($("requests").value);
+  const stayDate = $("stayDate").value;
+  $("run").disabled = true;
+  $("result").textContent = "실행 중...";
+  $("verdict").textContent = "";
+
+  try {
+    const resetRes = await postJson("/demo/reset", { total_rooms: rooms, stay_date: stayDate });
+    if (!resetRes.ok) throw new Error(`reset 실패: ${resetRes.status}`);
+    const reset = await resetRes.json();
+
+    const body = { room_type_id: reset.room_type_id, check_in: stayDate, check_out: nextDay(stayDate) };
+    // 네트워크 오류는 status 0 으로 기타 집계
+    const responses = await Promise.all(
+      Array.from({ length: requests }, () => postJson("/reservations", body).catch(() => ({ status: 0 })))
+    );
+    const statuses = responses.map((r) => r.status);
+    const count201 = statuses.filter((s) => s === 201).length;
+    const count409 = statuses.filter((s) => s === 409).length;
+    const others = requests - count201 - count409;
+
+    const query = `from=${stayDate}&to=${stayDate}`;
+    const invRes = await fetch(`/room-types/${reset.room_type_id}/inventory?${query}`);
+    if (!invRes.ok) throw new Error(`재고 조회 실패: ${invRes.status}`);
+    const [inv] = await invRes.json();
+    if (!inv) throw new Error("재고 조회 결과 없음");
+    const pass = count201 === inv.sold && inv.sold <= inv.total;
+
+    $("result").textContent = `201: ${count201}\n409: ${count409}\n기타: ${others}\nsold/total: ${inv.sold}/${inv.total}`;
+    $("verdict").textContent = pass ? "PASS" : "FAIL";
+    $("verdict").style.color = pass ? "green" : "red";
+  } catch (e) {
+    $("result").textContent = `오류: ${e.message}`;
+  } finally {
+    $("run").disabled = false;
+  }
+};
+</script>
+</body>
+</html>

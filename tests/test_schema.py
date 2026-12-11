@@ -333,3 +333,23 @@ def test_시각_컬럼을_지정하지_않으면_DB가_채움(session, room_type
         add_ops_task(session, add_reservation(session, room_type_id))
 
     assert fetch_scalar(f"SELECT {column} FROM {table}") is not None
+
+
+# 앱 기동
+
+def test_앱_기동_시_없는_테이블만_생성하고_기존_데이터는_유지(engine, session_factory, room_type_id, fetch_scalar):
+    # 승인된 설계 1: lifespan create_all, 이미 있는 테이블은 무변경
+    from app.models import Base
+    from tests.conftest import _test_client
+
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE channel_events"))
+    try:
+        with _test_client(session_factory, raise_server_exceptions=True):
+            pass
+
+        assert fetch_scalar("SELECT COUNT(*) FROM channel_events") == 0
+        assert fetch_scalar("SELECT COUNT(*) FROM room_types") == 1
+    finally:
+        # 실패해도 다음 테스트의 TRUNCATE가 깨지지 않게 복구
+        Base.metadata.create_all(engine)

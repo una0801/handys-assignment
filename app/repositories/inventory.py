@@ -1,6 +1,6 @@
 from datetime import date
 
-from sqlalchemy import select, update
+from sqlalchemy import insert, select, update
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.orm import Session
 
@@ -50,3 +50,16 @@ def find_shortages(session: Session, room_type_id: int, stay_dates: list[date]) 
         .with_for_update()
     )
     return [(stay_date, short) for stay_date, short in rows]
+
+
+def insert_inventory(session: Session, room_type_id: int, stay_date: date, total: int) -> None:
+    session.execute(insert(Inventory).values(room_type_id=room_type_id, stay_date=stay_date, total=total, sold=0))
+
+
+def list_inventory(session: Session, room_type_id: int, date_from: date, date_to: date) -> list:
+    # 조회 표시용 일반 SELECT, 재고 판단에 쓰지 않음
+    return session.execute(
+        select(Inventory.stay_date, Inventory.total, Inventory.sold)
+        .where(Inventory.room_type_id == room_type_id, Inventory.stay_date.between(date_from, date_to))
+        .order_by(Inventory.stay_date)
+    ).all()
